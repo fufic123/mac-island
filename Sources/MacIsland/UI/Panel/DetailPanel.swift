@@ -105,7 +105,7 @@ struct DetailPanel: View {
                     .pointingHand()
 
                     if isShortened {
-                        Button("Show full reply") { model.showsFullMessage = true }
+                        Button("Show full reply", action: onFocus)
                             .buttonStyle(.plain)
                             .pointingHand()
                             .font(.system(size: 13, weight: .medium))
