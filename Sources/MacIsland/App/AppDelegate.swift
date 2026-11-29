@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller?.show()
         settings.onReconnect = { [weak self] in self?.controller?.offerConnect() }
         settings.onCheckForUpdates = { [weak self] in self?.controller?.checkForUpdate(manual: true) }
-        LoginItem.register()
+        LoginItem.enableOnce()
     }
 
     @objc private func checkForUpdates() {

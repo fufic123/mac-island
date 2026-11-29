@@ -79,6 +79,15 @@ final class Preferences {
         didSet { defaults.set(discoverSessions, forKey: "discoverSessions") }
     }
 
+    /// Opens the app at login. Mirrors the login item's state; setting it registers or unregisters.
+    var openAtLogin: Bool {
+        didSet {
+            guard openAtLogin != oldValue else { return }
+            LoginItem.setEnabled(openAtLogin)
+            openAtLogin = LoginItem.isEnabled
+        }
+    }
+
     private init() {
         showCost = defaults.object(forKey: "showCost") as? Bool ?? false
         showLimits = defaults.object(forKey: "showLimits") as? Bool ?? true
@@ -88,5 +97,6 @@ final class Preferences {
         idleMode = defaults.string(forKey: "idleMode").flatMap(IdleMode.init) ?? .collapse
         finishedGlow = defaults.string(forKey: "finishedGlow").flatMap(FinishedGlow.init) ?? .untilOpened
         discoverSessions = defaults.object(forKey: "discoverSessions") as? Bool ?? true
+        openAtLogin = LoginItem.isEnabled
     }
 }

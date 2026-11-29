@@ -87,6 +87,10 @@ private struct SettingsView: View {
                 Button("Reconnect hooks…", action: onReconnect)
             }
 
+            Section("Startup") {
+                Toggle("Open at login", isOn: Binding(get: { prefs.openAtLogin }, set: { prefs.openAtLogin = $0 }))
+            }
+
             Section("Updates") {
                 LabeledContent("Version", value: version)
                 Button("Check for Updates…", action: onCheckForUpdates)
