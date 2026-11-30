@@ -13,7 +13,29 @@ public struct HookEnvelope: Decodable, Sendable {
     /// The waiting hook's own process, so the island notices when Claude kills it (hook timeout,
     /// session quit). The socket can't tell: nc half-closes it as soon as the request is sent.
     public let hookPid: Int32?
+    /// The project's .claude/scheduled_tasks.json, sent by newer hooks only when it changed.
+    public let scheduledTasks: ScheduledTasksReport?
     public let payload: ClaudeHookPayload
+}
+
+/// A project's saved crons as the hook read them: the file's text, or nil when it's gone.
+/// Read leniently, so a malformed report never costs the event it rides on.
+public struct ScheduledTasksReport: Decodable, Sendable, Equatable {
+    public let project: String
+    public let contents: String?
+
+    public init(project: String, contents: String?) {
+        self.project = project
+        self.contents = contents
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        project = (try? c?.decodeIfPresent(String.self, forKey: .project)) ?? ""
+        contents = try? c?.decodeIfPresent(String.self, forKey: .contents)
+    }
+
+    private enum CodingKeys: String, CodingKey { case project, contents }
 }
 
 /// Subset of the Claude Code hook input we care about. Unknown fields are ignored.

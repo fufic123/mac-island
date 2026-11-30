@@ -152,12 +152,20 @@ final class IslandController {
     /// Which finished jobs have been read, so the jobs badge doesn't blink again after a restart.
     private static let jobsSeenFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("jobs-seen.json")
 
+    /// Claude Code crons the hook reported for projects the app can't read itself.
+    private static let reportedCronsFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("reported-crons.json")
+
     private func startHookServer() {
         let store = store
         store.restore(from: Self.sessionsFile)
         model.jobs.restore(from: Self.jobsSeenFile)
+        model.jobs.restoreReportedCrons(from: Self.reportedCronsFile)
+        let jobs = model.jobs
         let server = HookServer { envelope, reply in
-            Task { @MainActor in store.apply(envelope, reply: reply) }
+            Task { @MainActor in
+                store.apply(envelope, reply: reply)
+                if let report = envelope.scheduledTasks { jobs.report(report) }
+            }
         }
         let model = model
         pruneTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in

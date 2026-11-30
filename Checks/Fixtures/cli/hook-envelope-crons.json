@@ -1,0 +1,19 @@
+{
+  "source": "claude",
+  "term_program": "vscode",
+  "tty": "ttys004",
+  "claude_pid": 4242,
+  "git_branch": "main",
+  "await_reply": false,
+  "hook_pid": 4243,
+  "payload": {
+    "hook_event_name": "PostToolUse",
+    "session_id": "s-docs",
+    "cwd": "/Users/me/Documents/hostinger/app/src",
+    "tool_name": "Bash"
+  },
+  "scheduled_tasks": {
+    "project": "/Users/me/Documents/hostinger/app",
+    "contents": "{\n  \"tasks\": [\n    {\n      \"id\": \"a1b2c3d4\",\n      \"cron\": \"*/30 * * * *\",\n      \"prompt\": \"Check CI for flaky tests\\nand open an issue for each\",\n      \"createdAt\": 1795867200000,\n      \"recurring\": true,\n      \"lastFiredAt\": 1796038800000\n    },\n    {\n      \"id\": \"e5f6a7b8\",\n      \"cron\": \"0 9 * * 1-5\",\n      \"prompt\": \"Summarise yesterday's merged PRs\",\n      \"createdAt\": 1795262400000,\n      \"recurring\": true\n    },\n    {\n      \"id\": \"c9d0e1f2\",\n      \"cron\": \"0 18 * * 5\",\n      \"prompt\": \"Weekly dependency report\",\n      \"createdAt\": 1792584000000,\n      \"recurring\": true,\n      \"permanent\": true\n    },\n    {\n      \"id\": \"0a1b2c3d\",\n      \"cron\": \"30 14 2 12 *\",\n      \"prompt\": \"Remind me to ship the release\",\n      \"createdAt\": 1795953600000\n    },\n    {\n      \"id\": \"4e5f6a7b\",\n      \"cron\": \"not a cron\",\n      \"prompt\": \"Broken\",\n      \"createdAt\": 1795953600000,\n      \"recurring\": true\n    }\n  ]\n}"
+  }
+}

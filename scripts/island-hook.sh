@@ -44,10 +44,37 @@ if [ -n "$cwd" ]; then
   branch=$(git -C "$cwd" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$cwd" rev-parse --short HEAD 2>/dev/null)
 fi
 
+# The project's durable crons (<project>/.claude/scheduled_tasks.json), handed over for the same
+# reason, but only when the file changed since it was last delivered: the cache keeps the socket's
+# inode (new on every app launch) and the file's checksum. A file that's gone is reported once as
+# null, so the island drops its crons. Not on the blocking events, whose delivery can't be confirmed.
+crons=""
+crons_sig=""
+crons_cache=""
+project="${CLAUDE_PROJECT_DIR:-$cwd}"
+if ! $await_reply && [ "$event" != "PermissionRequest" ] && [ "${project#/}" != "$project" ]; then
+  crons_file="$project/.claude/scheduled_tasks.json"
+  crons_cache="$HOME/.mac-island/crons/${project//\//_}"
+  sock_id=$(stat -f %i "$SOCK" 2>/dev/null)
+  if [ -f "$crons_file" ]; then
+    crons_sig="$sock_id $(cksum < "$crons_file" 2>/dev/null)"
+  elif [ -f "$crons_cache" ]; then
+    crons_sig="none"
+  fi
+  if [ -n "$crons_sig" ] && [ "$crons_sig" != "$(cat "$crons_cache" 2>/dev/null)" ]; then
+    if [ "$crons_sig" = "none" ]; then
+      crons=$(jq -cn --arg p "$project" '{project: $p, contents: null}' 2>/dev/null)
+    elif [ "$(wc -c < "$crons_file" 2>/dev/null)" -le 262144 ] 2>/dev/null; then
+      crons=$(jq -cn --arg p "$project" --rawfile c "$crons_file" '{project: $p, contents: $c}' 2>/dev/null)
+    fi
+  fi
+fi
+
 envelope=$(printf '%s' "$payload" \
   | jq -c --arg term "$term" --arg tty "$tty" --argjson pid "$pid" --arg branch "$branch" \
-      --argjson await "$await_reply" --argjson hookpid $$ \
-      '{source: "claude", term_program: $term, tty: $tty, claude_pid: $pid, git_branch: $branch, await_reply: $await, hook_pid: $hookpid, payload: .}' 2>/dev/null)
+      --argjson await "$await_reply" --argjson hookpid $$ --argjson crons "${crons:-null}" \
+      '{source: "claude", term_program: $term, tty: $tty, claude_pid: $pid, git_branch: $branch, await_reply: $await, hook_pid: $hookpid, payload: .}
+       + (if $crons == null then {} else {scheduled_tasks: $crons} end)' 2>/dev/null)
 [ -n "$envelope" ] || exit 0
 
 if $await_reply; then
@@ -70,6 +97,13 @@ elif [ "$event" = "PermissionRequest" ]; then
   # Blocks until the island replies or drops the connection; the reply is the hook's output.
   printf '%s\n' "$envelope" | nc -U "$SOCK" 2>/dev/null
 else
-  printf '%s\n' "$envelope" | nc -U -w 1 "$SOCK" >/dev/null 2>&1
+  if printf '%s\n' "$envelope" | nc -U -w 1 "$SOCK" >/dev/null 2>&1 && [ -n "$crons" ]; then
+    # Delivered: remember it, or forget a file that's gone so it isn't reported again.
+    if [ "$crons_sig" = "none" ]; then
+      rm -f "$crons_cache" 2>/dev/null
+    elif mkdir -p "${crons_cache%/*}" 2>/dev/null; then
+      printf '%s\n' "$crons_sig" > "$crons_cache.$$" 2>/dev/null && mv -f "$crons_cache.$$" "$crons_cache" 2>/dev/null
+    fi
+  fi
 fi
 exit 0

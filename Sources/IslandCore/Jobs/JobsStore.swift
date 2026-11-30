@@ -54,12 +54,22 @@ public final class JobsStore {
 
     public init(jobsRoot: URL = BackgroundJobs.root, desktopBase: URL = DesktopActivityReader.base,
                 cronConfig: URL = ClaudeCodeCronReader.config, transcriptsRoot: URL = TranscriptScanner.root,
-                chatsRoot: URL = DesktopChatReader.blobRoot) {
+                chatsRoot: URL = DesktopChatReader.blobRoot, reportedCrons: ReportedCrons = ReportedCrons()) {
         self.jobsRoot = jobsRoot
         self.transcriptsRoot = transcriptsRoot
         reader = DesktopActivityReader(base: desktopBase)
         chatReader = DesktopChatReader(root: chatsRoot)
-        crons = ClaudeCodeCronReader(config: cronConfig)
+        crons = ClaudeCodeCronReader(config: cronConfig, reported: reportedCrons)
+    }
+
+    /// Loads the crons the hook reported earlier and keeps saving new reports there.
+    public func restoreReportedCrons(from url: URL) {
+        crons.reported.restore(from: url)
+    }
+
+    /// A project's crons as the hook read them (see `ReportedCrons`); a change shows at the next refresh.
+    public func report(_ scheduledTasks: ScheduledTasksReport) {
+        if crons.reported.apply(scheduledTasks) { checkedAt = .distantPast }
     }
 
     /// Re-reads the sources that are switched on, at most every 5 seconds: background agent
