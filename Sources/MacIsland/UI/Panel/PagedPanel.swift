@@ -15,9 +15,8 @@ struct PagedPanel: View {
     /// Height of the page indicator (dots and hint) under the header.
     static let dotsHeight: CGFloat = 24
 
-    /// Row ids the header and dots strip report, so the cursor over them hovers no session row.
+    /// Row id the header reports, so the cursor over it hovers no session row.
     static let headerId = "__pager-header"
-    static let dotsId = "__pager-dots"
 
     var body: some View {
         let pages = model.pages
@@ -160,35 +159,78 @@ struct PagedPanel: View {
     }
 
     /// Under the header, below the notch: "‹ Code", the dots, "Jobs ›", centred on the dots.
+    /// Every part is a button: a dot opens its page, a label the page beside. They turn the
+    /// pages as a swipe does, holding the panel's height (see IslandModel.show(page:)).
     private func dots(pages: [PanelPage], index: Int) -> some View {
-        HStack(spacing: 10) {
-            Text(index > 0 ? "‹ \(pages[index - 1].title)" : "")
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            HStack(spacing: 7) {
+        HStack(spacing: 0) {
+            // Both sides always take half the room, so the dots stay centred at either end.
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if index > 0 {
+                    pageLink("‹ \(pages[index - 1].title)", id: Self.prevId, step: -1)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 0) {
                 ForEach(Array(pages.enumerated()), id: \.element) { i, p in
-                    let isCurrent = i == index
-                    Capsule()
-                        .fill(isCurrent ? Crystal.text : model.needsYou(on: p) ? Crystal.amber : Self.idleDot)
-                        .frame(width: isCurrent ? 16 : 6, height: 6)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.show(page: p) }
-                        .pointingHand()
-                        .accessibilityLabel(p.title + (model.needsYou(on: p) ? ", needs you" : "") + (isCurrent ? ", current" : ""))
+                    dot(p, isCurrent: i == index)
                 }
             }
             .fixedSize()
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: index)
-            Text(index < pages.count - 1 ? "\(pages[index + 1].title) ›" : "")
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                if index < pages.count - 1 {
+                    pageLink("\(pages[index + 1].title) ›", id: Self.nextId, step: 1)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
         }
         .font(.system(size: 11))
-        .foregroundStyle(Crystal.tertiary)
         .lineLimit(1)
         .padding(.horizontal, 22)
         .frame(height: Self.dotsHeight)
-        .contentShape(Rectangle())
-        .reportsRowFrame(Self.dotsId)
+    }
+
+    /// Row ids the strip's buttons report, for their hover highlight (and so the cursor over the
+    /// strip hovers no session row).
+    static let prevId = "__pager-prev"
+    static let nextId = "__pager-next"
+    static func dotId(_ page: PanelPage) -> String { "__pager-dot-\(page.rawValue)" }
+
+    /// A dot, with room around it to hit: the full height of the strip and half the gap to
+    /// its neighbours on each side.
+    private func dot(_ p: PanelPage, isCurrent: Bool) -> some View {
+        let id = Self.dotId(p)
+        let hovered = model.hoveredSessionId == id && !isCurrent
+        let needsYou = model.needsYou(on: p)
+        return Capsule()
+            .fill(isCurrent ? Crystal.text : needsYou ? Crystal.amber : hovered ? Crystal.secondary : Self.idleDot)
+            .frame(width: isCurrent ? 16 : 6, height: 6)
+            .padding(.horizontal, 5)
+            .frame(height: Self.dotsHeight)
+            .contentShape(Rectangle())
+            .onTapGesture { if !isCurrent { model.show(page: p) } }
+            .pointingHand(!isCurrent)
+            .reportsRowFrame(id)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(p.title + (needsYou ? ", needs you" : "") + (isCurrent ? ", current" : ""))
+    }
+
+    /// "‹ Cowork", "Jobs ›": the page beside this one, a click away.
+    private func pageLink(_ title: String, id: String, step: Int) -> some View {
+        let hovered = model.hoveredSessionId == id
+        return Text(title)
+            .foregroundStyle(hovered ? Crystal.text : Crystal.tertiary)
+            .padding(.horizontal, 6)
+            .frame(height: Self.dotsHeight - 4)
+            .background(Capsule().fill(hovered ? Crystal.rowHover : .clear))
+            .contentShape(Rectangle())
+            .onTapGesture { model.turnPage(by: step) }
+            .pointingHand()
+            .reportsRowFrame(id)
+            .accessibilityAddTraits(.isButton)
     }
 
     private static var idleDot: Color { Theme.isGlass ? .white.opacity(0.28) : Color(hex: 0x48484A) }
