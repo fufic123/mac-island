@@ -8,7 +8,11 @@ struct SessionRow: View {
     let radius: CGFloat
     let isHovered: Bool
     var showsCost = false
+    /// Slid left on its Remove button: the ✕ was clicked.
+    var isRemoving = false
     let onFocus: () -> Void
+    /// The ✕: slides the row open on Remove, or shut again.
+    var onToggleRemove: () -> Void = {}
     var onRemove: () -> Void = {}
     /// CLI or Desktop, when other sources share the list.
     var badge: String?
@@ -33,6 +37,11 @@ struct SessionRow: View {
         .contextMenu {
             Button("Remove", action: onRemove)
         }
+        .offset(x: isRemoving ? -IslandModel.removeRevealWidth : 0)
+        // Uncovered behind the row as it slides left.
+        .background(alignment: .trailing) { confirmRemoveButton }
+        // The panel's content is laid out unanimated (see IslandView); the slide moves anyway.
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: isRemoving)
         .background(
             GeometryReader { geo in
                 Color.clear.preference(
@@ -97,10 +106,11 @@ struct SessionRow: View {
         .frame(height: height)
     }
 
-    /// Small ✕ at the trailing edge of a hovered row: removes the session from the island until
-    /// it starts new work. Rows never slide, so a two-finger page swipe can't uncover anything.
+    /// Small ✕ at the trailing edge of a hovered row: slides the row open on its Remove button,
+    /// which removes the session from the island until it starts new work. Only a click slides
+    /// it, never a swipe, so a two-finger page swipe can't uncover anything.
     private var removeButton: some View {
-        Button(action: onRemove) {
+        Button(action: onToggleRemove) {
             Image(systemName: "xmark")
         }
         .buttonStyle(RemoveButtonStyle())
@@ -108,6 +118,26 @@ struct SessionRow: View {
         .help("Remove from Island")
         .accessibilityLabel("Remove from Island")
         .padding(.leading, 2)
+    }
+
+    /// The big red Remove the ✕ uncovers; only this removes the session.
+    private var confirmRemoveButton: some View {
+        Button(action: onRemove) {
+            VStack(spacing: 4) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                Text("Remove")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+        }
+        .buttonStyle(ConfirmRemoveButtonStyle(radius: radius))
+        .frame(width: IslandModel.removeRevealWidth - 8)
+        .padding(.vertical, 4)
+        .opacity(isRemoving ? 1 : 0)
+        .allowsHitTesting(isRemoving)
+        .pointingHand(isRemoving)
+        .accessibilityHidden(!isRemoving)
+        .accessibilityLabel("Remove from Island")
     }
 
     private var action: String {
@@ -165,5 +195,21 @@ private struct RemoveButtonStyle: ButtonStyle {
             }
             .glassEdge(Circle(), strength: 0.5)
             .contentShape(Circle())
+    }
+}
+
+/// The Remove a row slides away from: ruby, full strength while pressed.
+private struct ConfirmRemoveButtonStyle: ButtonStyle {
+    let radius: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(configuration.isPressed ? Crystal.ruby : Crystal.ruby.opacity(0.75))
+            )
+            .contentShape(Rectangle())
     }
 }

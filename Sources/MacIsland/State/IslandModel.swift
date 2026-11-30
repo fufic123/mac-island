@@ -106,6 +106,7 @@ final class IslandModel {
         didSet {
             if !isExpanded {
                 showsIdle = false
+                removingSessionId = nil
                 selectedRunId = nil
                 selectedTaskId = nil
                 selectedJobsDay = nil
@@ -144,13 +145,22 @@ final class IslandModel {
     @ObservationIgnored var cursorRegions: [CursorRegion] = []
     @ObservationIgnored var scrollFrame: CGRect = .zero
     /// Row under the cursor; changes only when the cursor crosses into another row.
-    var hoveredSessionId: String?
+    var hoveredSessionId: String? {
+        // Leaving a row slid open on Remove closes it.
+        didSet { if removingSessionId != nil, hoveredSessionId != removingSessionId { removingSessionId = nil } }
+    }
+    /// Session row whose ✕ was clicked: slid left on its Remove button, which removes the session.
+    /// One row at a time; clicking elsewhere, leaving the row, scrolling or turning the page closes it.
+    var removingSessionId: String?
+    /// Width of the Remove button the row slides away from.
+    static let removeRevealWidth: CGFloat = 96
     /// Natural height of the open panel's scrollable body.
     var panelBodyHeight: CGFloat = 0
     /// Session opened in detail (last message and reply), nil for the list.
     var selectedSessionId: String? {
         didSet {
             if oldValue != selectedSessionId {
+                removingSessionId = nil
                 replyDraft = ""
                 showsFullMessage = false
             }
@@ -312,6 +322,7 @@ final class IslandModel {
     /// Turns to a page while open, holding the panel's height (see heldBodyHeight).
     func show(page: PanelPage) {
         holdPanelHeight()
+        removingSessionId = nil
         self.page = page
     }
 

@@ -146,7 +146,13 @@ struct SessionsPanel: View {
             radius: radius,
             isHovered: model.hoveredSessionId == session.id,
             showsCost: model.prefs.showCost,
+            isRemoving: model.removingSessionId == session.id,
             onFocus: {
+                // A row slid open on Remove: a click on it just closes it again.
+                if model.removingSessionId != nil {
+                    model.removingSessionId = nil
+                    return
+                }
                 // Sessions with something to read or answer open in detail; the rest jump to the terminal.
                 if session.opensDetail {
                     model.selectedSessionId = session.id
@@ -154,9 +160,13 @@ struct SessionsPanel: View {
                     onFocus(session)
                 }
             },
+            onToggleRemove: {
+                model.removingSessionId = model.removingSessionId == session.id ? nil : session.id
+            },
             onRemove: {
                 withAnimation(Crystal.collapse) {
                     model.store.dismiss(sessionId: session.id)
+                    model.removingSessionId = nil
                 }
             },
             badge: mixed ? (session.termProgram == "claude-desktop" ? "Desktop" : "CLI") : nil,

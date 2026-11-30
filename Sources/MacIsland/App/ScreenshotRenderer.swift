@@ -106,6 +106,11 @@ enum ScreenshotRenderer {
         let removeModel = expanded(remove)
         removeModel.hoveredSessionId = "docs"
         shots.append(Shot(name: "feature-remove", model: removeModel))
+        // Its ✕ clicked: slid open on Remove.
+        let confirmModel = expanded(DemoData.demoStore())
+        confirmModel.hoveredSessionId = "docs"
+        confirmModel.removingSessionId = "docs"
+        shots.append(Shot(name: "feature-remove-confirm", model: confirmModel))
 
         let update = DemoData.demoStore()
         let updateModel = expanded(update)

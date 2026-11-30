@@ -46,6 +46,8 @@ extension IslandController {
     /// Returns true to swallow the event (it moved the pages instead of scrolling the list).
     /// `dx` follows the fingers: negative is a swipe to the left.
     private func handleScroll(phase: NSEvent.Phase, momentum: NSEvent.Phase, precise: Bool, dx: CGFloat, dy: CGFloat) -> Bool {
+        // Scrolling or swiping pages closes a row slid open on Remove, without removing.
+        if model.removingSessionId != nil { model.removingSessionId = nil }
         guard precise else { return false }
         let swipe = swipeState
         if phase == .began {

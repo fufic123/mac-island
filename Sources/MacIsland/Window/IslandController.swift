@@ -277,6 +277,7 @@ final class IslandController {
                     let ignores = self.panel?.ignoresMouseEvents ?? true
                     log.info("mouseDown in app at \(mouse.debugDescription, privacy: .public) window=\(window) inIsland=\(self.isInIsland(mouse)) ignoresMouse=\(ignores)")
                 }
+                if !isScroll { self.closeRemoveButton(clickedAt: mouse) }
                 guard self.model.showsAutoOpenedRun else { return }
                 if isScroll ? vertical : self.isInReportBody(mouse) {
                     log.info("auto-opened report engaged by \(isScroll ? "scroll" : "click", privacy: .public)")
@@ -290,6 +291,14 @@ final class IslandController {
         }) {
             monitors.append(local)
         }
+    }
+
+    /// A row slid open on Remove closes on a click anywhere but that row (the row handles its own
+    /// clicks: Remove removes, ✕ and the rest close it). Scrolling closes it too (see handleScroll).
+    private func closeRemoveButton(clickedAt mouse: NSPoint) {
+        guard let id = model.removingSessionId else { return }
+        if let point = viewPoint(mouse), model.rowFrames[id]?.contains(point) == true { return }
+        model.removingSessionId = nil
     }
 
     /// The island grows and shrinks without the cursor moving (a report opening by itself, a
