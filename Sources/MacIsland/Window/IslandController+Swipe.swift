@@ -4,6 +4,9 @@ import SwiftUI
 /// One two-finger swipe on the trackpad, from touch-down to lift-off.
 final class SwipeState {
     enum Axis { case horizontal, vertical }
+    /// What the swipe moves: a session row (to remove it) or the pages.
+    enum Target { case row, pages }
+    var target: Target?
     var sessionId: String?
     var dx: CGFloat = 0
     var dy: CGFloat = 0
@@ -12,6 +15,7 @@ final class SwipeState {
     var base: CGFloat = 0
 
     func reset() {
+        target = nil
         sessionId = nil
         dx = 0
         dy = 0
@@ -20,7 +24,10 @@ final class SwipeState {
     }
 }
 
-/// Two-finger swipe left on a session row removes it from the island, like a notification.
+/// Two-finger horizontal swipes do two things in the open island:
+/// - On a Code session row, a swipe to the left removes the session, like a notification.
+/// - Anywhere else (the header, the page dots, the space between rows, rows that can't be
+///   removed), and a swipe to the right on a closed row, it turns the pages.
 /// Scroll events reach the panel even though its app is never active, so a local monitor sees them.
 extension IslandController {
     func startSwipeTracking() {
@@ -38,7 +45,7 @@ extension IslandController {
         }
     }
 
-    /// Returns true to swallow the event (it moved a row instead of scrolling the list).
+    /// Returns true to swallow the event (it moved a row or the pages instead of scrolling the list).
     /// `dx` follows the fingers: negative is a swipe to the left.
     private func handleScroll(phase: NSEvent.Phase, momentum: NSEvent.Phase, precise: Bool, dx: CGFloat, dy: CGFloat) -> Bool {
         guard precise else { return false }
@@ -46,21 +53,40 @@ extension IslandController {
         if phase == .began {
             swipe.reset()
             let onList = model.isExpanded && model.selectedSessionId == nil && model.store.pendingDecisions.isEmpty
-            swipe.sessionId = onList && model.hoveredSessionId != SessionsPanel.idleToggleId ? model.hoveredSessionId : nil
-            if let id = swipe.sessionId, model.swipeSessionId == id { swipe.base = model.swipeOffset }
+            guard onList else { return false }
+            // A row it started on keeps doing what it did: removal. Only Code session rows qualify.
+            if let id = model.hoveredSessionId, model.store.sessions[id] != nil, model.currentPage.listsSessions {
+                swipe.target = .row
+                swipe.sessionId = id
+                if model.swipeSessionId == id { swipe.base = model.swipeOffset }
+            } else if model.pages.count > 1 {
+                swipe.target = .pages
+            }
             return false
         }
         // Momentum after a horizontal swipe would scroll the list; swallow it.
         if momentum != [] { return swipe.axis == .horizontal }
-        guard let id = swipe.sessionId else { return false }
+        guard swipe.target != nil else { return false }
 
         if phase == .changed {
             swipe.dx += dx
             swipe.dy += dy
             if swipe.axis == nil, hypot(swipe.dx, swipe.dy) > 6 {
                 swipe.axis = abs(swipe.dx) > abs(swipe.dy) * 1.5 ? .horizontal : .vertical
+                // A swipe to the right on a closed row can't remove it, so it pages back: a clear
+                // page gesture even when it starts on a row.
+                if swipe.axis == .horizontal, swipe.target == .row, swipe.dx > 0,
+                   model.swipeSessionId != swipe.sessionId, model.pages.count > 1,
+                   model.pages.firstIndex(of: model.currentPage) ?? 0 > 0 {
+                    swipe.target = .pages
+                }
             }
             guard swipe.axis == .horizontal else { return false }
+            if swipe.target == .pages {
+                dragPages(swipe.dx)
+                return true
+            }
+            guard let id = swipe.sessionId else { return false }
             if model.swipeSessionId != id {
                 // Another row was left open; this swipe takes over.
                 model.swipeOffset = 0
@@ -73,12 +99,36 @@ extension IslandController {
             return true
         }
         if phase == .ended || phase == .cancelled {
-            defer { swipe.sessionId = nil }
+            defer { swipe.sessionId = nil; swipe.target = nil }
             guard swipe.axis == .horizontal else { return false }
+            if swipe.target == .pages {
+                finishPageSwipe(swipe.dx)
+                return true
+            }
+            guard let id = swipe.sessionId else { return false }
             finishSwipe(id: id)
             return true
         }
         return false
+    }
+
+    /// The pages follow the fingers, giving only a little past the first and last.
+    private func dragPages(_ dx: CGFloat) {
+        let pages = model.pages
+        let i = pages.firstIndex(of: model.currentPage) ?? 0
+        let pastEnd = (i == 0 && dx > 0) || (i == pages.count - 1 && dx < 0)
+        model.isPageDragging = true
+        model.pageDrag = pastEnd ? dx * 0.25 : dx
+    }
+
+    /// Past 60 pt turns the page; a shorter swipe springs back.
+    private func finishPageSwipe(_ dx: CGFloat) {
+        let threshold = min(60, PagedPanel.pageWidth / 3)
+        model.isPageDragging = false
+        if dx <= -threshold { model.turnPage(by: 1) } else if dx >= threshold { model.turnPage(by: -1) }
+        model.pageDrag = 0
+        // Rows of the old page are gone; nothing is left open on Remove.
+        model.closeSwipe()
     }
 
     /// Long swipe: remove. Past half the button: stay open on Remove. Otherwise: close.
