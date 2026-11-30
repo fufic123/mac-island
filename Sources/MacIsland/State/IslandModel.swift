@@ -107,6 +107,7 @@ final class IslandModel {
             if !isExpanded {
                 showsIdle = false
                 selectedRunId = nil
+                selectedTaskId = nil
                 page = .all
                 pageDrag = 0
                 isPageDragging = false
@@ -156,6 +157,7 @@ final class IslandModel {
             if let selectedSessionId {
                 store.markSeen(sessionId: selectedSessionId)
                 selectedRunId = nil
+                selectedTaskId = nil
             }
         }
     }
@@ -192,6 +194,14 @@ final class IslandModel {
 
     /// The run opened on its response, while it's still around.
     var selectedRun: DesktopSession? { jobs.run(selectedRunId) }
+
+    /// A job (recurring scheduled task) opened on its own page: schedule, next and last runs.
+    /// A run opened from there shows over it, and its back button returns to the job.
+    var selectedTaskId: String? {
+        didSet { if selectedTaskId != nil { selectedSessionId = nil } }
+    }
+
+    var selectedTask: ScheduledTask? { jobs.task(selectedTaskId) }
 
     /// What Claude said at the end of a run: the hooks' copy when the run's Claude Code session
     /// reported to the island, else the run's record or transcript.
@@ -416,6 +426,7 @@ final class IslandModel {
         peek = nil
         selectedSessionId = nil
         selectedRunId = nil
+        selectedTaskId = nil
         isExpanded = true
         page = pages.contains(.jobs) ? .jobs : .all
     }
@@ -425,6 +436,7 @@ final class IslandModel {
     func openOldestUnreadJob() {
         guard let run = jobs.oldestUnreadRun(at: clock) else { return openJobs() }
         peek = nil
+        selectedTaskId = nil
         page = pages.contains(.jobs) ? .jobs : .all
         selectedRunId = run.id
         isExpanded = true
@@ -442,6 +454,7 @@ final class IslandModel {
     func autoOpen(runId: String) {
         peek = nil
         selectedSessionId = nil
+        selectedTaskId = nil
         page = pages.contains(.jobs) ? .jobs : .all
         autoOpenedRunId = runId
         autoOpenedRunHovered = false
@@ -457,9 +470,16 @@ final class IslandModel {
         autoOpenedRunId = nil
     }
 
-    /// Back from a run's response to the Jobs page.
+    /// Back from a run's response: to the job it was opened from, else the Jobs page. A report
+    /// the island opened by itself and left this way stays unread, under Unread.
     func closeRun() {
         selectedRunId = nil
+        if pages.contains(.jobs) { show(page: .jobs) }
+    }
+
+    /// Back from a job's page to the Jobs page.
+    func closeTask() {
+        selectedTaskId = nil
         if pages.contains(.jobs) { show(page: .jobs) }
     }
 

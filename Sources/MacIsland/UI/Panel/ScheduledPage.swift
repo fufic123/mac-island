@@ -119,7 +119,8 @@ struct ScheduledPage: View {
             timeColor: status == .needsYou ? Crystal.amberText : Crystal.text,
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.jobs.markSeen("run:\(run.id)"); if let url = run.openURL { model.openURL?(url) } }
+            // Opens in the island, like every job row; Claude Desktop is a button away there.
+            onTap: { model.selectedRunId = run.id }
         ) {
             DesktopGlyph(status: status)
         }
@@ -163,7 +164,7 @@ struct ScheduledPage: View {
             timeColor: task.enabled ? Crystal.text : Crystal.tertiary,
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { if let url = task.openURL { model.openURL?(url) } }
+            onTap: { model.selectedTaskId = task.id }
         ) {
             if !task.enabled {
                 Glyph(symbol: "pause", color: Crystal.tertiary, size: 15)
@@ -188,18 +189,35 @@ struct ScheduledPage: View {
 
     /// A run already read; tapping it opens its response again.
     private func pastRow(_ run: DesktopSession) -> some View {
+        RunLine(model: model, run: run, now: now)
+    }
+}
+
+/// One run on a line: dot, when, job, how it went. Tapping it opens the run's response.
+struct RunLine: View {
+    let model: IslandModel
+    let run: DesktopSession
+    let now: Date
+    /// Leave out the job's name where the page is already about it.
+    var showsJob = true
+
+    var body: some View {
         let status = run.status(at: now)
         let at = run.createdAt ?? now
         let id = "past:\(run.id)"
         let hovered = model.hoveredSessionId == id
-        return HStack(spacing: 9) {
+        HStack(spacing: 9) {
             Circle().fill(ScheduleFormat.dotColor(status)).frame(width: 7, height: 7)
             Text("\(Moment.weekdayName(at)) \(Moment.clockTime(at))")
                 .foregroundStyle(Crystal.tertiary)
                 .frame(width: 72, alignment: .leading)
-            Text(model.jobs.task(run.scheduledTaskId)?.name ?? run.displayTitle)
-                .foregroundStyle(Crystal.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if showsJob {
+                Text(model.jobs.task(run.scheduledTaskId)?.name ?? run.displayTitle)
+                    .foregroundStyle(Crystal.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 8)
+            }
             Text(status == .finished ? "finished · \(ScheduleFormat.duration(run, now: now))" : ScheduleFormat.result(status))
                 .foregroundStyle(ScheduleFormat.color(status))
         }

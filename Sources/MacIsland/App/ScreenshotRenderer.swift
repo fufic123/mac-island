@@ -125,6 +125,16 @@ enum ScreenshotRenderer {
         responseModel.page = .jobs
         responseModel.selectedRunId = "local_r0000002-0000-4000-8000-000000000000"
         shots.append(Shot(name: "feature-job-response", model: responseModel))
+        // A job opened on its own page from its row.
+        let jobModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        jobModel.page = .jobs
+        jobModel.selectedTaskId = "changelog"
+        shots.append(Shot(name: "feature-job-detail", model: jobModel))
+        // A run waiting for you, opened from Action required.
+        let waitingModel = expanded(DemoData.demoStore(), jobs: badgeJobs(blocked: true))
+        waitingModel.page = .jobs
+        waitingModel.selectedRunId = "local_b0000000-0000-4000-8000-000000000000"
+        shots.append(Shot(name: "feature-job-waiting", model: waitingModel))
         // A report the island opened by itself: unread, with a close button, until engaged.
         let reportModel = IslandModel(store: DemoData.demoStore(), jobs: DemoData.demoJobs())
         reportModel.autoOpen(runId: "local_r0000002-0000-4000-8000-000000000000")

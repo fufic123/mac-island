@@ -45,6 +45,8 @@ struct PanelContent: View {
                 )
             } else if let run = model.selectedRun {
                 RunResponsePanel(model: model, run: run, now: context.date)
+            } else if let task = model.selectedTask {
+                JobDetailPanel(model: model, task: task, now: context.date)
             } else {
                 PagedPanel(model: model, now: context.date, onFocus: onFocus)
             }

@@ -1,6 +1,31 @@
 import SwiftUI
 import IslandCore
 
+/// A full-width button that hands something over to Claude Desktop.
+struct DesktopActionButton: View {
+    let title: String
+    var tint: Color = Crystal.secondary
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(tint == Crystal.secondary ? Crystal.text : tint)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointingHand()
+    }
+}
+
 /// One run of a recurring job up close: what Claude said at the end of it, with the job's name,
 /// source and when it ran. Opened from the collapsed island while the response is unread, or
 /// from the run's row on the Jobs page (Unread, Recent runs).
@@ -102,7 +127,9 @@ struct RunResponsePanel: View {
                                 ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
                             })
                     } else {
-                        Text(status == .running ? "Claude is still working on this run." : "No response from Claude for this run.")
+                        Text(status == .running ? "Claude is still working on this run."
+                             : status == .needsYou ? "Claude is waiting for you on this run."
+                             : "No response from Claude for this run.")
                             .font(.system(size: 14))
                             .foregroundStyle(Crystal.tertiary)
                     }
@@ -120,6 +147,16 @@ struct RunResponsePanel: View {
                                 .strokeBorder(Crystal.amber.opacity(0.35), lineWidth: 1))
                             .padding(.top, 16)
                     }
+
+                    // Waiting for the person: what it needs is above, answering is done in
+                    // Claude Desktop.
+                    if status == .needsYou, let url = run.openURL {
+                        DesktopActionButton(title: "Answer in Claude Desktop", tint: Crystal.amber) {
+                            model.engageAutoOpenedRun()
+                            model.openURL?(url)
+                        }
+                        .padding(.top, 12)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
@@ -131,7 +168,7 @@ struct RunResponsePanel: View {
     private func label(_ status: DesktopSession.Status) -> String {
         switch status {
         case .running: "Running"
-        case .needsYou: "Needs you"
+        case .needsYou: "Waiting"
         case .finished: "Done"
         case .stopped: "Stopped"
         }
