@@ -152,11 +152,11 @@ Screenshots of the island itself, drawn by `MacIsland --render-screenshots <fold
   </tr>
   <tr>
     <td><img src="assets/screenshots/feature-open.png" alt="Open button with its tooltip"></td>
-    <td><img src="assets/screenshots/feature-swipe.png" alt="A session swiped open on its Remove button"></td>
+    <td><img src="assets/screenshots/feature-remove.png" alt="A hovered session with its remove button"></td>
   </tr>
   <tr>
     <td><b>Jump to the chat.</b> The terminal button (or a click on the title or message) opens the session in Terminal, iTerm2, VS Code and others, or in Claude Desktop.</td>
-    <td><b>Swipe to remove.</b> Swipe a session left with two fingers to uncover Remove; a long swipe or a click removes it. It comes back if it starts new work.</td>
+    <td><b>Remove a session.</b> Hover a session and click ✕, or right-click it and choose Remove. It comes back if it starts new work. Two-finger swipes always turn pages.</td>
   </tr>
   <tr>
     <td><img src="assets/screenshots/feature-update.png" alt="Update banner at the top of the session list"></td>

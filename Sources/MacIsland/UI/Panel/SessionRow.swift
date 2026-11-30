@@ -8,8 +8,6 @@ struct SessionRow: View {
     let radius: CGFloat
     let isHovered: Bool
     var showsCost = false
-    /// How far the row is swiped left (0 or negative).
-    var swipeOffset: CGFloat = 0
     let onFocus: () -> Void
     var onRemove: () -> Void = {}
     /// CLI or Desktop, when other sources share the list.
@@ -33,35 +31,7 @@ struct SessionRow: View {
         .onTapGesture(perform: onFocus)
         .pointingHand()
         .contextMenu {
-            Button("Remove from Island", action: onRemove)
-        }
-        .offset(x: swipeOffset)
-        // Uncovered behind the row as it slides left.
-        .background(alignment: .trailing) {
-            if swipeOffset < 0 {
-                let armed = -swipeOffset >= IslandModel.swipeRemoveDistance
-                Button(action: onRemove) {
-                    VStack(spacing: 4) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("Remove")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: max(IslandModel.swipeRevealWidth - 8, -swipeOffset - 8))
-                    .frame(maxHeight: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(armed ? Crystal.ruby : Crystal.ruby.opacity(0.75))
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .pointingHand()
-                .padding(.vertical, 4)
-                .opacity(min(1, -swipeOffset / 40))
-                .animation(.easeOut(duration: 0.12), value: armed)
-            }
+            Button("Remove", action: onRemove)
         }
         .background(
             GeometryReader { geo in
@@ -108,6 +78,7 @@ struct SessionRow: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(RoundedRectangle(cornerRadius: 5).fill(Crystal.keyCap))
+                    removeButton
                 }
             } else {
                 VStack(alignment: .trailing, spacing: 3) {
@@ -124,6 +95,19 @@ struct SessionRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: height)
+    }
+
+    /// Small ✕ at the trailing edge of a hovered row: removes the session from the island until
+    /// it starts new work. Rows never slide, so a two-finger page swipe can't uncover anything.
+    private var removeButton: some View {
+        Button(action: onRemove) {
+            Image(systemName: "xmark")
+        }
+        .buttonStyle(RemoveButtonStyle())
+        .pointingHand()
+        .help("Remove from Island")
+        .accessibilityLabel("Remove from Island")
+        .padding(.leading, 2)
     }
 
     private var action: String {
@@ -166,5 +150,20 @@ struct SessionRow: View {
         case .working: Crystal.text
         default: Crystal.secondary
         }
+    }
+}
+
+/// The row's ✕: a quiet disc like the key cap beside it, ruby while pressed.
+private struct RemoveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(configuration.isPressed ? Crystal.rubyText : Crystal.secondary)
+            .frame(width: 20, height: 20)
+            .background {
+                Circle().fill(configuration.isPressed ? Crystal.ruby.opacity(0.22) : Crystal.keyCap)
+            }
+            .glassEdge(Circle(), strength: 0.5)
+            .contentShape(Circle())
     }
 }
