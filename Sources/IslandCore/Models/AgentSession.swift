@@ -53,8 +53,18 @@ public struct Subagent: Identifiable, Sendable, Codable {
     public var finishedAt: Date?
     /// First line of its final message.
     public var summary: String?
+    /// The subagent that launched it; nil for the main conversation's own subagents.
+    public var parentId: String?
 
     public var title: String { task ?? type.map { $0 == "general-purpose" ? "Agent" : $0 } ?? "Agent" }
+
+    public init(id: String, type: String? = nil, task: String? = nil, startedAt: Date, parentId: String? = nil) {
+        self.id = id
+        self.type = type
+        self.task = task
+        self.startedAt = startedAt
+        self.parentId = parentId
+    }
 }
 
 /// A launched Task call not yet matched to its SubagentStart.

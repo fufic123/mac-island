@@ -31,20 +31,24 @@ public enum Transcript {
 
     /// Claude Code's metadata for a subagent launched by the Task / Agent tool:
     /// "<session>/subagents/agent-<id>.meta.json" next to "<session>.jsonl".
-    public static func subagentMeta(sessionTranscript: String?, agentId: String) -> (description: String, type: String?)? {
+    public static func subagentMeta(sessionTranscript: String?, agentId: String) -> (description: String, type: String?, parentId: String?)? {
         guard let path = sessionTranscript, path.hasSuffix(".jsonl") else { return nil }
         let meta = String(path.dropLast(".jsonl".count)) + "/subagents/agent-\(agentId).meta.json"
         guard let data = FileManager.default.contents(atPath: meta),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let description = obj["description"] as? String, !description.isEmpty
         else { return nil }
-        return (description, obj["agentType"] as? String)
+        // A subagent launched by another subagent names it; the main conversation's have none.
+        let parent = (obj["parentAgentId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (description, obj["agentType"] as? String, parent)
     }
 
     public struct SubagentInfo: Sendable {
         public let id: String
         public let description: String
         public let type: String?
+        /// The subagent that launched it, for subagents of subagents.
+        public var parentId: String?
         /// When the subagent was launched (its metadata file's creation).
         public let started: Date
         public let modified: Date
@@ -73,6 +77,7 @@ public enum Transcript {
             var info = SubagentInfo(id: id, description: meta.description, type: meta.type, started: started,
                                     modified: modified, finished: metaFinished || ending == .finished)
             info.interrupted = !info.finished && ending == .interrupted
+            info.parentId = meta.parentId
             return info
         }
     }

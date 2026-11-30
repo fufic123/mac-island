@@ -293,11 +293,18 @@ public final class SessionStore {
             return i
         }
         if s.hiddenAgents.contains(id) { return nil }
+        // Launched by another subagent: its Task call was that subagent's, never in the pending
+        // list, so a top-level launch mustn't be matched to it.
+        if let meta = Transcript.subagentMeta(sessionTranscript: s.transcriptPath, agentId: id), let parent = meta.parentId {
+            s.subagents.append(Subagent(id: id, type: type ?? meta.type, task: meta.description, startedAt: now, parentId: parent))
+            return s.subagents.count - 1
+        }
         guard let match = s.pendingAgentTasks.firstIndex(where: { $0.type == nil || $0.type == type }) else {
             // Launched before this app saw the Task call (e.g. it was restarted): Claude Code's
             // metadata for a Task-launched subagent carries its description; forks have none.
             if let meta = Transcript.subagentMeta(sessionTranscript: s.transcriptPath, agentId: id) {
-                s.subagents.append(Subagent(id: id, type: type ?? meta.type, task: meta.description, startedAt: now))
+                s.subagents.append(Subagent(id: id, type: type ?? meta.type, task: meta.description, startedAt: now,
+                                            parentId: meta.parentId))
                 return s.subagents.count - 1
             }
             s.hiddenAgents.insert(id)
@@ -623,16 +630,19 @@ public final class SessionStore {
                 let alive = !info.finished && !info.interrupted
                     && now.timeIntervalSince(info.modified) < Self.subagentQuietLimit
                 if let i = updated.subagents.firstIndex(where: { $0.id == info.id }) {
+                    if updated.subagents[i].parentId == nil, let parent = info.parentId { updated.subagents[i].parentId = parent }
                     guard updated.subagents[i].state == .running, !alive else { continue }
                     updated.subagents[i].state = info.finished ? .done : .stopped
                     updated.subagents[i].activity = nil
                     updated.subagents[i].finishedAt = info.modified
                 } else if alive {
                     updated.hiddenAgents.remove(info.id)
-                    updated.subagents.append(Subagent(id: info.id, type: info.type, task: info.description, startedAt: info.started))
+                    updated.subagents.append(Subagent(id: info.id, type: info.type, task: info.description, startedAt: info.started,
+                                                      parentId: info.parentId))
                 }
             }
-            if updated.subagents.map(\.state) != s.subagents.map(\.state) || updated.subagents.count != s.subagents.count {
+            if updated.subagents.map(\.state) != s.subagents.map(\.state) || updated.subagents.count != s.subagents.count
+                || updated.subagents.map(\.parentId) != s.subagents.map(\.parentId) {
                 sessions[id] = updated
             }
         }
