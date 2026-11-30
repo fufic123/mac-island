@@ -12,6 +12,9 @@ struct IslandRimShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        // A view not laid out yet is zero-sized: insetting it gives the null rect, whose infinite
+        // origin turns every point into NaN (CoreGraphics logs each one).
+        guard rect.width > 2 * inset, rect.height > inset, rect.width.isFinite, rect.height.isFinite else { return Path() }
         let r = rect.insetBy(dx: inset, dy: 0)
         let bottom = rect.maxY - inset
         let radius = max(0, min(radius - inset, r.width / 2, bottom - r.minY))
