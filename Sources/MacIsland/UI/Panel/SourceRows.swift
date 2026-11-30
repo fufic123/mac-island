@@ -21,7 +21,10 @@ struct CoworkRow: View {
             time: time(status),
             timeColor: status == .needsYou ? Crystal.amberText : status == .running ? Crystal.text : Crystal.secondary,
             isHovered: model.hoveredSessionId == id,
-            onTap: { if let url = session.openURL { model.openURL?(url) } }
+            onTap: {
+                model.jobs.markSeen("cowork:\(session.id)")
+                if let url = session.openURL { model.openURL?(url) }
+            }
         ) {
             DesktopGlyph(status: status)
         }
@@ -64,7 +67,10 @@ struct ScheduledRunRow: View {
             time: ScheduleFormat.duration(run, now: now),
             timeColor: status == .needsYou ? Crystal.amberText : status == .running ? Crystal.text : Crystal.secondary,
             isHovered: model.hoveredSessionId == id,
-            onTap: { if let url = run.openURL { model.openURL?(url) } }
+            onTap: {
+                model.jobs.markSeen("run:\(run.id)")
+                if let url = run.openURL { model.openURL?(url) }
+            }
         ) {
             DesktopGlyph(status: status)
         }

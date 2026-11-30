@@ -59,7 +59,7 @@ struct ScheduledPage: View {
             timeColor: status == .needsYou ? Crystal.amberText : Crystal.text,
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { if let url = run.openURL { model.openURL?(url) } }
+            onTap: { model.jobs.markSeen("run:\(run.id)"); if let url = run.openURL { model.openURL?(url) } }
         ) {
             DesktopGlyph(status: status)
         }
@@ -123,7 +123,7 @@ struct ScheduledPage: View {
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { if let url = run.openURL { model.openURL?(url) } }
+        .onTapGesture { model.jobs.markSeen("run:\(run.id)"); if let url = run.openURL { model.openURL?(url) } }
         .pointingHand()
         .reportsRowFrame(id)
     }

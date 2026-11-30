@@ -136,6 +136,7 @@ struct TreeActions {
     @MainActor
     init(model: IslandModel) {
         openJob = { job in
+            model.jobs.markSeen("job:\(job.id)")
             // Hand the suggested reply over to paste where the job runs.
             if let reply = job.suggestedReply, model.replyChannel(for: job) == nil {
                 NSPasteboard.general.clearContents()
@@ -144,7 +145,10 @@ struct TreeActions {
             model.openJob?(job)
         }
         openURL = { model.openURL?($0) }
-        sendReply = { model.sendSuggestedReply($0) }
+        sendReply = { job in
+            model.jobs.markSeen("job:\(job.id)")
+            model.sendSuggestedReply(job)
+        }
         canSendReply = { model.replyChannel(for: $0) != nil }
     }
 

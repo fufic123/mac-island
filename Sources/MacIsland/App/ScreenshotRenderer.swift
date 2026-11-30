@@ -110,11 +110,48 @@ enum ScreenshotRenderer {
         let coworkModel = expanded(demoStore(), jobs: demoJobs())
         coworkModel.page = .cowork
         shots.append(Shot(name: "feature-pages", model: coworkModel))
+        // The collapsed island's jobs badge: none, two running, one finished unread (two frames of
+        // its blink), one blocked.
+        for (name, jobs, level) in [("none", badgeJobs(running: 0), 1.0), ("running", badgeJobs(running: 2), 1),
+                                    ("unread-dim", badgeJobs(finishedUnread: true), 0), ("unread-bright", badgeJobs(finishedUnread: true), 1),
+                                    ("blocked", badgeJobs(running: 1, blocked: true), 1)] {
+            let model = IslandModel(store: demoStore(), jobs: jobs)
+            model.staticBlinkLevel = level
+            shots.append(Shot(name: "compact-jobs-\(name)", model: model))
+        }
         let jobsModel = expanded(demoStore(), jobs: demoJobs())
         jobsModel.page = .jobs
         shots.append(Shot(name: "feature-jobs", model: jobsModel))
 
         return shots
+    }
+
+    /// Jobs for the collapsed badge.
+    private static func badgeJobs(running: Int = 0, finishedUnread: Bool = false, blocked: Bool = false) -> JobsStore {
+        let store = JobsStore(jobsRoot: URL(fileURLWithPath: "/nonexistent"), desktopBase: URL(fileURLWithPath: "/nonexistent"))
+        var jobs = (0..<running).map { i -> BackgroundJob in
+            var job = BackgroundJob(id: "r\(i)")
+            job.createdAt = now.addingTimeInterval(-300)
+            job.updatedAt = now.addingTimeInterval(-10)
+            return job
+        }
+        if blocked {
+            var job = BackgroundJob(id: "b0")
+            job.state = .blocked
+            job.updatedAt = now.addingTimeInterval(-60)
+            jobs.append(job)
+        }
+        if finishedUnread {
+            // Seen running first, then finished: unread.
+            var job = BackgroundJob(id: "f0")
+            job.updatedAt = now.addingTimeInterval(-120)
+            store.load(jobs: jobs + [job], snapshot: DesktopSnapshot(), now: now.addingTimeInterval(-60))
+            job.state = .done
+            job.updatedAt = now.addingTimeInterval(-30)
+            jobs.append(job)
+        }
+        store.load(jobs: jobs, snapshot: DesktopSnapshot(), now: now)
+        return store
     }
 
     /// The demo sessions plus a subagent launched by another subagent, from its metadata.

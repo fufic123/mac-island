@@ -378,6 +378,34 @@ func runJobChecks() {
     check(!cowork.contains { $0.title == "Archived task" }, "archived Cowork sessions are left out")
     check(store.needsYou(at: now), "the store knows something needs you")
 
+    // The collapsed jobs badge: a job seen running that then finishes is unread until opened.
+    let badgeStore = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+    var live = BackgroundJob(id: "j1")
+    live.updatedAt = now.addingTimeInterval(-60)
+    var old = BackgroundJob(id: "j2")
+    old.state = .done
+    old.updatedAt = now.addingTimeInterval(-600)
+    badgeStore.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now)
+    check(badgeStore.badge(at: now).count == 1 && badgeStore.badge(at: now).unread == 0,
+          "a job finished before the island saw it isn't unread; a running one counts")
+    live.state = .done
+    live.updatedAt = now
+    badgeStore.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now.addingTimeInterval(5))
+    check(badgeStore.badge(at: now).unread == 1 && badgeStore.badge(at: now).count == 1
+          && badgeStore.oldestUnread(at: now)?.key == "job:j1", "a job that finishes while watched is unread and still counted")
+    badgeStore.markSeen("job:j1", now: now.addingTimeInterval(10))
+    check(badgeStore.badge(at: now).count == 0, "opening it reads it and the badge goes")
+    let seenFile = FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(UUID().uuidString).json")
+    badgeStore.save(to: seenFile)
+    let restored = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+    restored.restore(from: seenFile)
+    restored.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now)
+    check(restored.badge(at: now).unread == 0, "read jobs stay read across a restart")
+    var blockedJob = BackgroundJob(id: "j3")
+    blockedJob.state = .blocked
+    restored.load(jobs: [live, old, blockedJob], snapshot: DesktopSnapshot(), now: now)
+    check(restored.badge(at: now).needsYou && restored.badge(at: now).count == 1, "a blocked job makes the badge need you")
+
     // Subagents of subagents name their parent in their metadata.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nest-\(UUID().uuidString)")
     let subagents = dir.appendingPathComponent("s1/subagents")

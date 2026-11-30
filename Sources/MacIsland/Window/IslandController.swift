@@ -99,9 +99,13 @@ final class IslandController {
     private static let sessionsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MacIsland/sessions.json")
 
+    /// Which finished jobs have been read, so the jobs badge doesn't blink again after a restart.
+    private static let jobsSeenFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("jobs-seen.json")
+
     private func startHookServer() {
         let store = store
         store.restore(from: Self.sessionsFile)
+        model.jobs.restore(from: Self.jobsSeenFile)
         let server = HookServer { envelope, reply in
             Task { @MainActor in store.apply(envelope, reply: reply) }
         }
@@ -123,6 +127,7 @@ final class IslandController {
                 let prefs = Preferences.shared
                 model.jobs.refresh(jobs: prefs.trackJobs, scheduled: prefs.trackScheduled, cowork: prefs.trackCowork)
                 store.save(to: Self.sessionsFile)
+                model.jobs.save(to: Self.jobsSeenFile)
                 let limits = UsageLimits.load()
                 if limits != model.limits { model.limits = limits }
                 self?.noticeFirstSession()
@@ -262,9 +267,9 @@ final class IslandController {
         )
     }
 
-    /// The cursor is over the collapsed island's unread dot, or the slop beyond it.
-    private func isOverUnreadDot(_ mouse: NSPoint) -> Bool {
-        guard let geometry, model.mode == .compact, model.unreadCount > 0 else { return false }
+    /// The cursor is over the collapsed island's jobs badge, or the slop beyond it.
+    private func isOverJobsBadge(_ mouse: NSPoint) -> Bool {
+        guard let geometry, model.mode == .compact, model.jobsBadge.count > 0 else { return false }
         return mouse.x > geometry.screenFrame.midX + model.compactBaseWidth / 2
     }
 
@@ -316,10 +321,13 @@ final class IslandController {
                     let mouse = NSEvent.mouseLocation
                     guard !self.model.isExpanded, let rect = self.hoverRect(), rect.contains(mouse) else { return }
                     self.peekWork?.cancel()
-                    // Hovering a "Done" peek opens that session's last message and reply, and so does
-                    // the unread dot for the oldest unread one: a click on it would land after the dwell.
-                    let unread = self.isOverUnreadDot(mouse) ? self.model.oldestUnreadSessionId : nil
-                    self.model.selectedSessionId = unread ?? self.model.peek?.sessionId
+                    // Hovering the jobs badge opens the jobs, as a click on it would (it would land
+                    // after the dwell). Hovering a "Done" peek opens that session's last message and reply.
+                    if self.isOverJobsBadge(mouse) {
+                        self.model.openFromJobsBadge()
+                        return
+                    }
+                    self.model.selectedSessionId = self.model.peek?.sessionId
                     self.model.peek = nil
                     self.model.isExpanded = true
                 }

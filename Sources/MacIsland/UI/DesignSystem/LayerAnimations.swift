@@ -274,3 +274,107 @@ final class EqualizerView: NSView {
         }
     }
 }
+
+// MARK: - Blink
+
+/// A disc of light that fades in and out slowly, behind the jobs badge while a finished job is
+/// unread. Core Animation plays it; with Reduce Motion it holds still, brighter.
+struct BlinkHalo: View {
+    let color: Color
+    let diameter: CGFloat
+    /// The brightness drawn when layer animations can't show (screenshots).
+    var staticLevel: Double = 1
+    @Environment(\.drawsStatically) private var drawsStatically
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let low: Float = 0.08
+    static let high: Float = 0.5
+
+    var body: some View {
+        if drawsStatically {
+            Circle().fill(color.opacity(Double(Self.low) + (Double(Self.high) - Double(Self.low)) * staticLevel))
+                .frame(width: diameter, height: diameter)
+        } else if reduceMotion {
+            Circle().fill(color.opacity(0.42)).frame(width: diameter, height: diameter)
+        } else {
+            BlinkLayer(color: NSColor(color).cgColor)
+                .frame(width: diameter, height: diameter)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct BlinkLayer: NSViewRepresentable {
+    let color: CGColor
+
+    func makeNSView(context: Context) -> BlinkView { BlinkView() }
+
+    func updateNSView(_ view: BlinkView, context: Context) {
+        view.update(color: color)
+    }
+}
+
+final class BlinkView: NSView {
+    private let disc = CALayer()
+    private var animating = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let root = CALayer()
+        layer = root
+        wantsLayer = true
+        root.addSublayer(disc)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(color: CGColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disc.backgroundColor = color
+        CATransaction.commit()
+        relayout()
+    }
+
+    override func layout() {
+        super.layout()
+        relayout()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        disc.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        animating = false
+        relayout()
+    }
+
+    private func relayout() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disc.frame = bounds
+        disc.cornerRadius = min(bounds.width, bounds.height) / 2
+        disc.opacity = BlinkHalo.low
+        CATransaction.commit()
+
+        guard window != nil, !animating else { return }
+        animating = true
+        // Slow: about one breath every 2.4 s, eased at both ends.
+        let blink = CABasicAnimation(keyPath: "opacity")
+        blink.fromValue = BlinkHalo.low
+        blink.toValue = BlinkHalo.high
+        blink.duration = 1.2
+        blink.autoreverses = true
+        blink.repeatCount = .infinity
+        blink.isRemovedOnCompletion = false
+        blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        if #available(macOS 12.0, *) { blink.preferredFrameRateRange = layerFrameRate }
+        disc.add(blink, forKey: "blink")
+    }
+}

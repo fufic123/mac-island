@@ -2,7 +2,7 @@ import SwiftUI
 import IslandCore
 
 /// Answers one question: "am I needed right now". Glyph on the left, session count on the right,
-/// and beyond them two status dots: what needs you or runs (left) and unread replies (right).
+/// and beyond them: what needs you or runs (left dot) and the jobs badge (right).
 struct CompactContent: View {
     let model: IslandModel
 
@@ -35,7 +35,7 @@ struct CompactContent: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(gem == .obsidian ? Crystal.secondary : Crystal.text)
             }
-            unreadDot(diameter: diameter)
+            jobsBadge(diameter: diameter)
         }
         .padding(.horizontal, margin)
         .frame(height: height)
@@ -67,27 +67,54 @@ struct CompactContent: View {
         .animation(Crystal.expand, value: live)
     }
 
-    /// How many finished replies you haven't read. Clicking opens the oldest of them.
-    private func unreadDot(diameter: CGFloat) -> some View {
-        let unread = model.unreadCount
+    /// Background jobs, Cowork sessions and scheduled runs: a clock and how many run, wait or
+    /// finished unread. Amber while one needs you; a slow amethyst blink while one finished
+    /// unread. Clicking opens the island on the jobs.
+    private func jobsBadge(diameter: CGFloat) -> some View {
+        let badge = model.jobsBadge
+        let gem = model.jobsBadgeGem
         return ZStack {
-            if unread > 0 {
-                Bubble(gem: .amethyst, diameter: diameter) {
-                    Text(unread > 99 ? "99+" : "\(unread)")
-                        .font(.system(size: unread > 9 ? 10 : 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Crystal.amethystText)
-                        .contentTransition(.numericText())
+            if let gem {
+                let tint: Color = switch gem {
+                case .amber: Crystal.amber
+                case .amethyst: Crystal.amethystText
+                default: Crystal.emerald
+                }
+                Bubble(gem: gem, diameter: diameter) {
+                    ZStack {
+                        if gem == .amethyst {
+                            BlinkHalo(color: Crystal.amethyst, diameter: diameter, staticLevel: model.staticBlinkLevel)
+                        }
+                        HStack(spacing: 1.5) {
+                            if badge.count < 10 {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(tint)
+                            }
+                            Text(badge.count > 99 ? "99+" : "\(badge.count)")
+                                .font(.system(size: badge.count > 9 ? 10 : 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(gem == .emerald ? Crystal.text : tint)
+                                .contentTransition(.numericText())
+                        }
+                    }
                 }
                 .contentShape(Circle())
-                .onTapGesture { model.openOldestUnread() }
+                .onTapGesture { model.openFromJobsBadge() }
                 .accessibilityElement()
-                .accessibilityLabel(unread == 1 ? "1 unread reply" : "\(unread) unread replies")
+                .accessibilityLabel(accessibility(badge))
                 .accessibilityAddTraits(.isButton)
                 .transition(Self.dotTransition)
             }
         }
         .frame(width: diameter, height: diameter)
-        .animation(Crystal.expand, value: unread)
+        .animation(Crystal.expand, value: badge.count)
+        .animation(Crystal.expand, value: gem)
+    }
+
+    private func accessibility(_ badge: (count: Int, needsYou: Bool, unread: Int)) -> String {
+        var text = badge.count == 1 ? "1 job" : "\(badge.count) jobs"
+        if badge.needsYou { text += ", one needs you" } else if badge.unread > 0 { text += ", \(badge.unread) finished unread" }
+        return text
     }
 
     @ViewBuilder
