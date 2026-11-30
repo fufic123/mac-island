@@ -54,17 +54,25 @@ public final class SessionStore {
     /// click aimed at something else can't approve a request that just slid under the cursor.
     public static let decisionGuardInterval: TimeInterval = 0.6
 
+    /// When the island started; a turn found finished in transcripts after this is news.
+    @ObservationIgnored public var launchedAt = Date.now
+    /// Claude Code's record of a process, to tell a background job's session on its first event.
+    @ObservationIgnored public var processRecord: @Sendable (Int32) -> ClaudeProcessRecord? = { ClaudeSessionRegistry.record(pid: $0) }
+
     public init() {}
+
+    /// Sessions listed as sessions. Background jobs (`claude --bg`) are listed with the jobs.
+    public var listed: [AgentSession] { sessions.values.filter { !$0.isBackgroundJob } }
 
     /// Attention first, then working, done, idle; most recent first within a group.
     public var sorted: [AgentSession] {
-        sessions.values.sorted {
+        listed.sorted {
             $0.status != $1.status ? $0.status < $1.status : $0.lastEventAt > $1.lastEventAt
         }
     }
 
-    public var needsAttention: Bool { sessions.values.contains { $0.status.needsAttention } }
-    public var isAnyWorking: Bool { sessions.values.contains { $0.status == .working } }
+    public var needsAttention: Bool { listed.contains { $0.status.needsAttention } }
+    public var isAnyWorking: Bool { listed.contains { $0.status == .working } }
 
     /// Requests answerable from the island, oldest first.
     public var pendingDecisions: [AgentSession] {
@@ -127,7 +135,13 @@ public final class SessionStore {
         }
         if let term = envelope.termProgram, !term.isEmpty { s.termProgram = term }
         if let tty = envelope.tty, !tty.isEmpty { s.tty = tty }
-        if let pid = envelope.claudePid { s.pid = pid }
+        if let pid = envelope.claudePid {
+            // A background job's process says so in Claude Code's record; looked up once per process.
+            if s.jobId == nil, s.pid != pid, let record = processRecord(pid), record.sessionId == p.sessionId {
+                s.jobId = record.jobId
+            }
+            s.pid = pid
+        }
         if let path = p.transcriptPath, p.agentId == nil { s.transcriptPath = path }
         // A subagent's event can be the first seen (after a restart); its transcript sits in
         // "<session>/subagents/", next to the session's own "<session>.jsonl".
@@ -253,7 +267,8 @@ public final class SessionStore {
             s.lastTurnDuration = s.turnStartedAt.map { now.timeIntervalSince($0) }
             s.turnStartedAt = nil
             if let message = p.lastAssistantMessage, !message.isEmpty { s.lastMessage = message }
-            if wasWorking {
+            // A background job's finish shows on its job, not as a session's.
+            if wasWorking, !s.isBackgroundJob {
                 onSignal?(.done(sessionId: s.id, project: s.projectName, duration: s.lastTurnDuration,
                                 summary: ToolDescriber.summary(s.lastMessage)))
             }
@@ -341,7 +356,8 @@ public final class SessionStore {
         clearPermission(&s)
         s.lastTurnDuration = s.turnStartedAt.map { now.timeIntervalSince($0) }
         s.turnStartedAt = nil
-        s.finishedAt = nil
+        // The user saw their own Esc; an API error is news, unread like a finished turn.
+        s.finishedAt = byUser ? nil : now
         for i in s.subagents.indices where s.subagents[i].state == .running {
             s.subagents[i].state = .stopped
             s.subagents[i].activity = nil
@@ -769,6 +785,11 @@ public final class SessionStore {
                     } else if s.status == .working, state.phase == .done,
                               let at = state.lastAt, at > s.lastEventAt {
                         Self.fold(state, into: &s, now: now)
+                    } else if !s.status.needsAttention, state.phase == .done,
+                              let at = state.lastAt, at > s.lastEventAt.addingTimeInterval(SessionLiveness.clockSlack) {
+                        // A whole turn finished after the last event (the island was restarting):
+                        // it's unread, not idle.
+                        Self.fold(state, into: &s, now: now)
                     } else {
                         continue
                     }
@@ -805,9 +826,14 @@ public final class SessionStore {
                 s.pid = free[0].pid
                 s.tty = free[0].tty
             }
+            s.jobId = owner?.jobId
             Self.fold(state, into: &s, now: now)
-            // Already finished before the island noticed: nothing new to read.
-            if s.status != .working { s.seenAt = s.finishedAt }
+            // Finished long before the island started: nothing new to read. A turn that ended
+            // while it was running (or restarting) is unread, like one the hooks reported.
+            if s.status != .working, let finished = s.finishedAt,
+               finished < launchedAt.addingTimeInterval(-Self.orphanWindow) {
+                s.seenAt = finished
+            }
             sessions[state.sessionId] = s
             log.info("discovered session from its transcript: \(String(describing: s.status), privacy: .public)")
         }

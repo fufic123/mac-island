@@ -87,6 +87,8 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// The background job (`claude --bg`) this session runs as; it has no terminal of its own,
     /// so it opens with `claude attach`.
     public var jobId: String?
+    /// A background job is listed with the jobs, not as a session.
+    public var isBackgroundJob: Bool { jobId != nil }
     public var status: SessionStatus = .idle
     /// Human-readable current action, e.g. "Editing App.swift".
     public var activity: String?

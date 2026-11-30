@@ -96,7 +96,7 @@ struct SessionsPanel: View {
 
     /// The header's count: sessions as before; with other sources, roots and what hangs inside.
     static func headerCount(model: IslandModel, now: Date) -> String {
-        let all = model.store.sessions.values
+        let all = model.store.listed
         let quiet = all.filter(\.isQuiet).count
         let mode = model.prefs.idleMode
         if model.pages.count > 1 {
@@ -212,7 +212,8 @@ enum NoParentItem: Identifiable {
 
     @MainActor
     static func items(model: IslandModel, now: Date) -> [NoParentItem] {
-        let sessions = model.store.sessions
+        // Background jobs' own sessions aren't listed, so their jobs come here.
+        let sessions = Dictionary(uniqueKeysWithValues: model.store.listed.map { ($0.id, $0) })
         var items: [(Int, Date, NoParentItem)] = []
         for s in model.jobs.coworkSessions(at: now) {
             let status = s.status(at: now)

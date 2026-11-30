@@ -138,7 +138,7 @@ struct PagedPanel: View {
 
     private func count(_ page: PanelPage) -> Int {
         switch page {
-        case .all, .code: model.store.sessions.count
+        case .all, .code: model.store.listed.count
         case .cowork: model.jobs.coworkSessions(at: now).count
         case .jobs: model.jobs.recurringTasks.count
         }

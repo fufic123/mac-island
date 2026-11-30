@@ -665,8 +665,95 @@ func runLivenessChecks() {
     check(restarted.sessions["closed"] == nil, "a session that ended before a restart isn't rediscovered")
 }
 
+/// Claude Desktop chats follow the same lifecycle as terminal ones, and background jobs are
+/// listed with the jobs rather than as sessions.
+@MainActor
+func runLifecycleChecks() {
+    let now = Date.now
+    let iso = { (d: Date) in ISO8601DateFormatter().string(from: d) }
+
+    // Claude Desktop queues <task-notification> lines after a finished turn without starting another.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("life-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("desk.jsonl")
+    try! """
+    {"type":"user","cwd":"/tmp/desk","entrypoint":"claude-desktop","timestamp":"\(iso(now.addingTimeInterval(-60)))","message":{"role":"user","content":"go"}}
+    {"type":"assistant","entrypoint":"claude-desktop","timestamp":"\(iso(now.addingTimeInterval(-30)))","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}
+    {"type":"system","subtype":"stop_hook_summary","timestamp":"\(iso(now.addingTimeInterval(-30)))"}
+    {"type":"user","entrypoint":"claude-desktop","timestamp":"\(iso(now.addingTimeInterval(-29)))","message":{"role":"user","content":"<task-notification>\\n<status>completed</status>\\n</task-notification>"}}
+    """.write(to: file, atomically: true, encoding: .utf8)
+    let desk = TranscriptScanner.read(path: file.path, sessionId: "desk", modified: now, now: now)
+    check(desk?.phase == .done && desk?.lastMessage == "Done." && desk?.entrypoint == "claude-desktop",
+          "a Desktop transcript ending in a queued task notification reads as done, not working")
+    check(TranscriptScanner.read(path: file.path, sessionId: "desk", modified: now, now: now.addingTimeInterval(3600))?.phase == .done,
+          "and it never goes stale into idle")
+
+    // A Desktop chat found from its transcript after it finished, while the island ran: unread.
+    let store = SessionStore()
+    store.launchedAt = now.addingTimeInterval(-600)
+    let owner = ClaudeProcess(pid: 31, cwd: "/tmp/desk", tty: nil, sessionId: "desk")
+    store.applyDiscovery([desk!], processes: [owner], now: now)
+    check(store.sessions["desk"]?.termProgram == "claude-desktop" && store.sessions["desk"]?.isUnseen == true
+          && store.sessions["desk"]?.displayGroup == .finished,
+          "a Desktop chat that finished while the island ran shows as an unread finish, not idle")
+    let early = SessionStore()
+    early.launchedAt = now.addingTimeInterval(3600)
+    early.applyDiscovery([desk!], processes: [owner], now: now)
+    check(early.sessions["desk"]?.isQuiet == true, "one that finished long before the island started is idle")
+
+    // A hook session that missed a whole turn (prompt and Stop lost while the island restarted).
+    let hooked = SessionStore()
+    hooked.processRecord = { _ in nil }
+    hooked.apply(envelope(["session_id": "desk", "hook_event_name": "SessionStart"]), at: now.addingTimeInterval(-300))
+    check(hooked.sessions["desk"]?.isQuiet == true, "a just-opened chat is idle")
+    hooked.applyDiscovery([desk!], processes: [owner], now: now)
+    check(hooked.sessions["desk"]?.status == .done && hooked.sessions["desk"]?.isUnseen == true
+          && hooked.sessions["desk"]?.lastMessage == "Done.",
+          "a turn finished after the last hook event is picked up as unread")
+    hooked.markSeen(sessionId: "desk", now: now)
+    hooked.applyDiscovery([desk!], processes: [owner], now: now.addingTimeInterval(30))
+    check(hooked.sessions["desk"]?.isQuiet == true, "once seen it folds into idle and stays there")
+
+    // A turn that stopped on an API error hasn't been seen either.
+    hooked.apply(envelope(["session_id": "err", "hook_event_name": "UserPromptSubmit", "prompt": "go"]))
+    hooked.apply(envelope(["session_id": "err", "hook_event_name": "StopFailure"]))
+    check(hooked.sessions["err"]?.isUnseen == true && hooked.sessions["err"]?.displayGroup == .finished,
+          "an API error stop is an unread finish, not idle")
+    hooked.apply(envelope(["session_id": "esc", "hook_event_name": "UserPromptSubmit", "prompt": "go"]))
+    hooked.apply(envelope(["session_id": "esc", "hook_event_name": "Notification", "notification_type": "idle_prompt",
+                           "message": "Claude is waiting for your input"]))
+    check(hooked.sessions["esc"]?.isQuiet == true, "an Esc by the user is idle")
+
+    // Background jobs (`claude --bg`): known by Claude Code's record of their process.
+    let jobs = SessionStore()
+    jobs.processRecord = { pid in
+        pid == 33668 ? ClaudeProcessRecord(pid: 33668, sessionId: "bg", kind: "bg", jobId: "6f7d709c") : nil
+    }
+    var signals = 0
+    jobs.onSignal = { if case .done = $0 { signals += 1 } }
+    let bgEvent = { (payload: [String: Any]) in
+        var full: [String: Any] = ["session_id": "bg", "cwd": "/tmp/bg"]
+        full.merge(payload) { _, new in new }
+        let data = try! JSONSerialization.data(withJSONObject: ["source": "claude", "claude_pid": 33668, "payload": full])
+        jobs.apply(try! HookEnvelope.decode(data))
+    }
+    bgEvent(["hook_event_name": "UserPromptSubmit", "prompt": "go"])
+    bgEvent(["hook_event_name": "Stop", "last_assistant_message": "Waiting for approval"])
+    jobs.apply(envelope(["session_id": "cli", "hook_event_name": "SessionStart"]))
+    check(jobs.sessions["bg"]?.jobId == "6f7d709c", "a background job's session is known by its process record")
+    check(!jobs.listed.contains { $0.id == "bg" } && !jobs.sorted.contains { $0.id == "bg" } && jobs.listed.count == 1,
+          "a background job isn't listed as a session, idle fold included")
+    check(signals == 0, "a background job's finish doesn't peek as a session's")
+    let only = SessionStore()
+    only.applyDiscovery([TranscriptState(sessionId: "found-bg", path: "/x", modified: now, cwd: "/tmp/bg", phase: .working)],
+                        processes: [ClaudeProcess(pid: 40, cwd: "/tmp/bg", tty: nil, sessionId: "found-bg", jobId: "j1")], now: now)
+    check(only.sessions["found-bg"]?.jobId == "j1" && only.listed.isEmpty && !only.isAnyWorking,
+          "a background job found from its transcript isn't listed or counted either")
+}
+
 runLivenessChecks()
 runJobChecks()
+runLifecycleChecks()
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

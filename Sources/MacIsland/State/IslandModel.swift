@@ -148,7 +148,7 @@ final class IslandModel {
     /// Where a job opens: its page in Claude Desktop or Cowork; a Claude Code cron, the session in
     /// its project.
     func target(for task: ScheduledTask) -> OpenTarget? {
-        task.openTarget(sessions: Array(store.sessions.values))
+        task.openTarget(sessions: store.listed)
     }
     /// Set by the controller: open a background job where it runs.
     @ObservationIgnored var openJob: ((BackgroundJob) -> Void)?
@@ -403,12 +403,12 @@ final class IslandModel {
         return peek == nil ? .compact : .peek
     }
 
-    var hasSessions: Bool { !store.sessions.isEmpty }
+    var hasSessions: Bool { !store.listed.isEmpty }
 
     /// Sessions worth counting: with idle ones hidden or collapsed, only what runs, waits for
     /// the user or hasn't been read yet.
     var activeCount: Int {
-        prefs.idleMode == .show ? store.sessions.count : store.sessions.values.filter { !$0.isQuiet }.count
+        prefs.idleMode == .show ? store.listed.count : store.listed.filter { !$0.isQuiet }.count
     }
 
     /// The collapsed island shows beside the notch when there are sessions or jobs, or a lost connection.
@@ -594,7 +594,7 @@ final class IslandModel {
         if onboarding == .disconnected { return .ruby }
         if store.needsAttention { return .amber }
         if store.isAnyWorking { return .emerald }
-        if store.sessions.values.contains(where: { s in
+        if store.listed.contains(where: { s in
             // finishedAt survives the idle-prompt notification and is cleared by the next prompt.
             prefs.finishedGlow == .untilOpened
                 ? s.isUnseen

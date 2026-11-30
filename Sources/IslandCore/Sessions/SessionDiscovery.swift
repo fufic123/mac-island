@@ -119,6 +119,9 @@ public enum TranscriptScanner {
             if !phaseKnown {
                 // Local slash-command output and other meta lines say nothing about the turn.
                 if type == "user", obj["isMeta"] as? Bool == true { continue }
+                // Nor do lines Claude Code injects as the user (<task-notification>, …): Claude
+                // Desktop queues them after a finished turn without starting a new one.
+                if type == "user", !isToolResult, isInjected(texts) { continue }
                 phaseKnown = true
                 state.lastAt = date(obj["timestamp"])
                 if type == "assistant" {
@@ -143,6 +146,12 @@ public enum TranscriptScanner {
         return state
     }
 
+    /// Only tags Claude Code writes itself, other than a slash command's.
+    static func isInjected(_ texts: [String]) -> Bool {
+        !texts.isEmpty && texts.allSatisfy { $0.hasPrefix("<") }
+            && !texts.contains { $0.hasPrefix("<command-") || $0.hasPrefix("<local-command") }
+    }
+
     private static func textParts(_ content: Any?) -> [String] {
         if let text = content as? String { return [text] }
         guard let parts = content as? [[String: Any]] else { return [] }
@@ -158,12 +167,15 @@ public struct ClaudeProcess: Sendable, Equatable {
     public let tty: String?
     /// The conversation it runs, from Claude Code's record of the process; nil when there's none.
     public var sessionId: String?
+    /// The background job (`claude --bg`) it runs, from the same record.
+    public var jobId: String?
 
-    public init(pid: Int32, cwd: String, tty: String?, sessionId: String? = nil) {
+    public init(pid: Int32, cwd: String, tty: String?, sessionId: String? = nil, jobId: String? = nil) {
         self.pid = pid
         self.cwd = cwd
         self.tty = tty
         self.sessionId = sessionId
+        self.jobId = jobId
     }
 }
 
@@ -202,7 +214,7 @@ public enum ClaudeProcesses {
             let record = records[pid].flatMap { r in
                 r.startedAt.map { started > $0.addingTimeInterval(SessionLiveness.clockSlack) } == true ? nil : r
             }
-            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty, sessionId: record?.sessionId))
+            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty, sessionId: record?.sessionId, jobId: record?.jobId))
         }
         return result
     }

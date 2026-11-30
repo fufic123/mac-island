@@ -16,7 +16,7 @@ struct CompactContent: View {
             jobsClock(diameter: diameter)
             Bubble(gem: gem, diameter: diameter) { glyph(for: gem) }
                 .overlay(alignment: .topTrailing) {
-                    let agents = model.store.sessions.values.reduce(0) { $0 + $1.runningSubagents }
+                    let agents = model.store.listed.reduce(0) { $0 + $1.runningSubagents }
                     if agents > 0 {
                         // Running subagents across all sessions.
                         Text("\(agents)")
@@ -106,8 +106,8 @@ struct CompactContent: View {
     private func glyph(for gem: Gem) -> some View {
         switch gem {
         case .amber:
-            let question = model.store.sessions.values.contains { $0.status == .question }
-                && !model.store.sessions.values.contains { $0.status == .needsPermission }
+            let question = model.store.listed.contains { $0.status == .question }
+                && !model.store.listed.contains { $0.status == .needsPermission }
             Glyph(symbol: question ? "questionmark.bubble" : "lock", color: Crystal.amber, size: 13)
         case .emerald:
             LayerEqualizer(scale: 0.85)
