@@ -1,21 +1,19 @@
 import SwiftUI
 import IslandCore
 
-/// The open island's list: one page per source (All, Code, Cowork, Jobs), side by
-/// side. Two fingers swipe between them (see IslandController+Swipe); the next page peeks in at
-/// the edge, and dots at the bottom show where you are and turn amber where something needs you.
+/// The open island's list: one page per source (All, Code, Cowork, Jobs), side by side, each
+/// exactly as wide as the panel. Two fingers swipe between them (see IslandController+Swipe);
+/// dots at the bottom show where you are and turn amber where something needs you.
 struct PagedPanel: View {
     let model: IslandModel
     let now: Date
     let onFocus: (AgentSession) -> Void
 
-    static let gap: CGFloat = 14
     static let inset: CGFloat = 12
-    /// Room on the far side for the neighbouring page to peek in.
-    static let peek: CGFloat = 32
-    static var pageWidth: CGFloat { IslandModel.panelWidth - inset * 2 - peek }
-    /// Height of the dots and hint under the pages.
-    static let dotsHeight: CGFloat = 52
+    /// Each page is exactly as wide as the panel, so nothing of its neighbours shows at rest.
+    static var pageWidth: CGFloat { IslandModel.panelWidth }
+    /// Height of the page indicator (dots and hint) under the header.
+    static let dotsHeight: CGFloat = 24
 
     /// Row ids the header and dots strip report, so a swipe starting there turns pages.
     static let headerId = "__pager-header"
@@ -35,8 +33,8 @@ struct PagedPanel: View {
                         .padding(.bottom, 14)
                 }
             } else {
-                strip(pages: pages, index: index)
                 dots(pages: pages, index: index)
+                strip(pages: pages, index: index)
             }
         }
     }
@@ -55,17 +53,9 @@ struct PagedPanel: View {
         .reportsRowFrame(Self.headerId)
     }
 
-    /// Where page `index` sits: the first pages keep the left inset and let the next one peek
-    /// in on the right; the last one moves over so the previous one peeks in on the left.
-    private func offset(index: Int, count: Int) -> CGFloat {
-        let stride = Self.pageWidth + Self.gap
-        let lead = index == count - 1 && count > 1 ? Self.inset + Self.peek : Self.inset
-        return lead - CGFloat(index) * stride
-    }
-
     private func strip(pages: [PanelPage], index: Int) -> some View {
-        let x = offset(index: index, count: pages.count) + model.pageDrag
-        return HStack(alignment: .top, spacing: Self.gap) {
+        let x = -CGFloat(index) * Self.pageWidth + model.pageDrag
+        return HStack(alignment: .top, spacing: 0) {
             ForEach(Array(pages.enumerated()), id: \.element) { i, p in
                 let isCurrent = i == index
                 MeasuredScroll(extra: Self.dotsHeight) {
@@ -73,30 +63,23 @@ struct PagedPanel: View {
                         if p != .all { pageTitle(p) }
                         page(p)
                     }
+                    .padding(.horizontal, Self.inset)
                     .padding(.bottom, 14)
                 }
                 .frame(width: Self.pageWidth)
-                .opacity(isCurrent ? 1 : 0.45)
-                // Only the page shown sizes the island and takes the cursor; a click on a
-                // peeking page brings it over.
+                // Only the page shown sizes the island and takes the cursor.
                 .transformPreference(PanelBodyHeightKey.self) { if !isCurrent { $0 = 0 } }
                 .transformPreference(RowFramesKey.self) { if !isCurrent { $0 = [:] } }
                 .allowsHitTesting(isCurrent)
-                .overlay {
-                    if !isCurrent {
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { model.page = p }
-                            .pointingHand()
-                    }
-                }
             }
         }
         .offset(x: x)
         .frame(width: IslandModel.panelWidth, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
+        // Pages slide through the panel's bounds while turning; at rest only the current one
+        // is inside them.
         .clipped()
         .animation(model.isPageDragging ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: x)
-        .animation(.easeOut(duration: 0.2), value: index)
     }
 
     private func pageTitle(_ page: PanelPage) -> some View {
@@ -145,14 +128,17 @@ struct PagedPanel: View {
         }
     }
 
+    /// Under the header, below the notch: "‹ Code", the dots, "Jobs ›", centred on the dots.
     private func dots(pages: [PanelPage], index: Int) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Text(index > 0 ? "‹ \(pages[index - 1].title)" : "")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(spacing: 7) {
                 ForEach(Array(pages.enumerated()), id: \.element) { i, p in
                     let isCurrent = i == index
                     Capsule()
                         .fill(isCurrent ? Crystal.text : model.needsYou(on: p) ? Crystal.amber : Self.idleDot)
-                        .frame(width: isCurrent ? 18 : 7, height: 7)
+                        .frame(width: isCurrent ? 16 : 6, height: 6)
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                         .onTapGesture { model.page = p }
@@ -160,23 +146,19 @@ struct PagedPanel: View {
                         .accessibilityLabel(p.title + (model.needsYou(on: p) ? ", needs you" : "") + (isCurrent ? ", current" : ""))
                 }
             }
+            .fixedSize()
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: index)
-            Text(hint(pages: pages, index: index))
-                .font(.system(size: 12))
-                .foregroundStyle(Crystal.tertiary)
+            Text(index < pages.count - 1 ? "\(pages[index + 1].title) ›" : "")
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.dotsHeight, alignment: .top)
+        .font(.system(size: 11))
+        .foregroundStyle(Crystal.tertiary)
+        .lineLimit(1)
+        .padding(.horizontal, 22)
+        .frame(height: Self.dotsHeight)
         .contentShape(Rectangle())
         .reportsRowFrame(Self.dotsId)
     }
 
     private static var idleDot: Color { Theme.isGlass ? .white.opacity(0.28) : Color(hex: 0x48484A) }
-
-    /// "‹ Code · swipe · Jobs ›".
-    private func hint(pages: [PanelPage], index: Int) -> String {
-        let back = index > 0 ? "‹ \(pages[index - 1].title) · " : ""
-        let next = index < pages.count - 1 ? " · \(pages[index + 1].title) ›" : ""
-        return back + "swipe" + next
-    }
 }
