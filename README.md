@@ -5,8 +5,8 @@
 <h1 align="center">Mac Island</h1>
 
 <p align="center">
-  A Dynamic Island for the MacBook notch that shows what your Claude Code sessions are doing.<br>
-  Hover the notch to see every session, answer permission prompts and reply to Claude without leaving what you're doing.
+  A Dynamic Island for the MacBook notch that shows what your Claude Code sessions and scheduled Claude jobs are doing.<br>
+  Hover the notch to see every session, answer permission prompts, reply to Claude and read job reports without leaving what you're doing.
 </p>
 
 <p align="center">
@@ -18,12 +18,12 @@
 ---
 
 <p align="center">
-  <img src="assets/screenshots/sessions.png" width="820" alt="The island opened over the notch, listing three Claude Code sessions and their subagents">
+  <img src="assets/screenshots/feature-tree.png" width="600" alt="The island opened over the notch: Code sessions with their subagents, background jobs and PRs as a tree">
 </p>
 
 ## What it shows
 
-The notch lights up with the state of your sessions, so a glance tells you whether you're needed:
+Collapsed, the island answers one question: are you needed? The light around the notch and the circles beside it say it at a glance:
 
 | Light | Meaning |
 |---|---|
@@ -32,32 +32,131 @@ The notch lights up with the state of your sessions, so a glance tells you wheth
 | Amethyst | A session finished and you haven't opened it yet |
 | Off | Everything is idle |
 
+Left of the notch is the status glyph, right of it the number of active sessions. While you have recurring Claude jobs, one clock sits further left, lit like the Jobs page:
+
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/compact.png" alt="Collapsed island: the light runs around the notch, with status and session count beside it"></td>
-    <td width="50%"><img src="assets/screenshots/permission.png" alt="Permission prompt in the island with Deny, Allow and Always allow"></td>
+    <td width="33%"><img src="assets/screenshots/compact-jobs-running.png" alt="Collapsed island with an emerald clock: a job run is under way"></td>
+    <td width="33%"><img src="assets/screenshots/compact-jobs-blocked.png" alt="Collapsed island with an amber clock: a job run needs you"></td>
+    <td width="33%"><img src="assets/screenshots/compact-jobs-unread-bright.png" alt="Collapsed island with an amethyst clock: a finished run's report is unread"></td>
   </tr>
   <tr>
-    <td><b>Collapsed.</b> The light traces the notch; the circles show status and how many sessions are open.</td>
-    <td><b>Permission.</b> See the full command and Claude's reason, then Allow, Deny or Always allow.</td>
-  </tr>
-  <tr>
-    <td><img src="assets/screenshots/done.png" alt="Done announcement with Claude's last message"></td>
-    <td><img src="assets/screenshots/sessions.png" alt="Session list with subagents"></td>
-  </tr>
-  <tr>
-    <td><b>Done.</b> Claude's closing line drops down from the notch; click it to read the whole reply and answer.</td>
-    <td><b>Sessions.</b> Every session with what it's doing, its subagents, and how long it has been running.</td>
+    <td><b>Emerald</b>: a run is under way.</td>
+    <td><b>Amber</b>: a run needs you.</td>
+    <td><b>Amethyst, blinking slowly</b>: a run finished and its report is unread (steady with Reduce Motion). Click the clock to read it; otherwise it opens the Jobs page.</td>
   </tr>
 </table>
 
-- Click a session to jump to its terminal (Terminal, iTerm2, VS Code and others), or to Claude Desktop for its Code sessions.
-- Reply to Claude from the island; the reply lands in the same session. Write while Claude is still working and the message is sent the moment it finishes.
-- Works with Claude Desktop's Code tab too: its sessions show up under their chat titles.
-- Pressing Esc in the terminal is noticed too: the session shows as stopped.
-- Idle sessions fold into a "+N idle" row, so the list shows only what runs, waits for you, or hasn't been read.
-- Sessions the hooks missed (started before the island, or in a client without hooks) are found from Claude Code's transcripts.
-- **Settings…** (⌘, or the Dock icon's menu): show or hide costs (off by default), hide/collapse/show idle sessions, how long the purple light stays on.
+## Features
+
+Screenshots of the island itself, drawn offscreen by `MacIsland --render-screenshots <folder>` with sample data.
+
+### Sessions
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/feature-sessions.png" alt="Session list with running subagents and plan limits"></td>
+    <td width="50%"><img src="assets/screenshots/feature-permission.png" alt="Permission prompt with Deny, Allow and Always allow"></td>
+  </tr>
+  <tr>
+    <td><b>Every session in one list.</b> What each one is doing, how long it has been at it, and its subagents, nested under the agent that started them. Idle sessions fold into one row, always last.</td>
+    <td><b>Answer permission prompts.</b> The full command, the folder and Claude's reason, then Deny, Allow or Always allow (the whole rule is always shown).</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/feature-done.png" alt="Done announcement under the notch"></td>
+    <td><img src="assets/screenshots/feature-reply.png" alt="Session detail with a reply field"></td>
+  </tr>
+  <tr>
+    <td><b>Done announcements.</b> Claude's closing line drops down from the notch when a turn ends; click it to read the whole reply.</td>
+    <td><b>Reply from the island.</b> Read Claude's last message and answer it; the reply lands in the same session.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/feature-queued.png" alt="A message queued until Claude finishes"></td>
+    <td><img src="assets/screenshots/feature-open.png" alt="Open button with its tooltip"></td>
+  </tr>
+  <tr>
+    <td><b>Message a busy session.</b> Write while Claude is still working: the message waits and is sent the moment it finishes. Cancel it with ✕.</td>
+    <td><b>Jump to the chat.</b> The terminal button (or a click on the title or message) opens the session in Terminal, iTerm2, VS Code and others, or in Claude Desktop.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/feature-remove.png" alt="A hovered session with its ✕ button"></td>
+    <td><img src="assets/screenshots/feature-remove-confirm.png" alt="The row slid aside to show a Remove button"></td>
+  </tr>
+  <tr>
+    <td><b>Remove a session.</b> Hover a session and click its ✕ (or right-click it and choose Remove)…</td>
+    <td>…and the row slides aside to show <b>Remove</b>. A removed session comes back if it starts new work.</td>
+  </tr>
+</table>
+
+### Claude jobs
+
+Recurring scheduled tasks from Claude Desktop (Code tab), Cowork and Claude Code crons, each with a badge for where it comes from.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/feature-jobs.png" alt="Jobs page: week strip, Running now, folded Upcoming, Recent runs"></td>
+    <td width="50%"><img src="assets/screenshots/feature-jobs-more.png" alt="Jobs page with Upcoming unfolded and shown in full"></td>
+  </tr>
+  <tr>
+    <td><b>Jobs page.</b> A week strip on top (past results and upcoming runs per day), then Action required, Unread and Running now, Upcoming folded into one row, and Recent runs, the latest one of each job.</td>
+    <td><b>Upcoming and Show more.</b> Unfold Upcoming to see every job's schedule, last run and next run (paused ones dimmed); long lists end in Show more / Show less.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/feature-job-report.png" alt="A finished run's report opened by the island"></td>
+    <td><img src="assets/screenshots/feature-jobs-day.png" alt="A day picked in the week strip, listing its runs"></td>
+  </tr>
+  <tr>
+    <td><b>Reports open themselves.</b> When a run finishes, the island opens on its response and stays until you close it; it counts as read once you click or scroll in it.</td>
+    <td><b>Any day of the week.</b> Click a day in the week strip to see what ran, was skipped or is still to come that day.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/feature-job-detail.png" alt="A job's own panel with next and last runs"></td>
+    <td><img src="assets/screenshots/feature-job-waiting.png" alt="A run waiting for you, with Answer in Claude Desktop"></td>
+  </tr>
+  <tr>
+    <td><b>Job details.</b> Click a job for its schedule, next runs and last runs. The open button takes you to that exact job or run in its app: its page in Claude Desktop, or the Claude Code session a cron fires in.</td>
+    <td><b>Runs that need you.</b> A run waiting for an answer lights amber and opens straight in Claude Desktop.</td>
+  </tr>
+</table>
+
+### Pages
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/feature-pages.png" alt="The Cowork page with page dots and page names under the header"></td>
+    <td width="50%"><img src="assets/screenshots/feature-update.png" alt="Update banner at the top of the session list"></td>
+  </tr>
+  <tr>
+    <td><b>Pages.</b> All (the tree), Code, Cowork and Jobs. The page name and a short count sit beside the notch; under them, the page dots (amber where something needs you) and the neighbours' names. Click a dot or a name, or swipe with two fingers, to turn the page; turning never folds the island.</td>
+    <td><b>Updates in one click.</b> New releases show up at the top of the list; Update downloads, checks the signature and restarts on the new version.</td>
+  </tr>
+</table>
+
+Also:
+
+- **The tree.** On All, each Code session carries its running subagents, its background agent jobs (`claude --bg`) with what they need, and the PRs they opened. Cowork sessions and jobs without an open session go under "No parent".
+- **Claude Desktop.** Code sessions from Claude Desktop's Code tab show up too, under their chat titles.
+- **Esc and API errors.** A turn stopped with Esc, or by an API error, shows as stopped instead of running forever.
+- **Sessions the hooks missed** (started before the island, or in a client without hooks) are found from Claude Code's transcripts.
+- **Survives restarts.** Sessions, and a reply you can still send, carry over when the island restarts or updates.
+- **Plan limits.** How much of your Claude plan's 5-hour and weekly limits is used and when each resets, under the session list. Read from Claude Code's status line on this Mac; a status line you already had keeps working.
+- **Cost.** What each conversation and all of today's cost at API prices (off by default).
+- **Stays out of the way.** Only the island itself takes clicks, and everything clickable shows the pointing-hand cursor; the rest of the screen under its window works as usual. One copy runs at a time.
+
+### Settings
+
+**Settings…** (⌘, or the Dock icon's menu):
+
+- **Look:** Crystal or Liquid Glass.
+- **What the island shows:** hide, collapse or show idle sessions; how long the purple light stays on; plan limits; cost.
+- **Claude jobs:** open job reports automatically; show upcoming jobs, and whether they start expanded; show recent runs and how many; a switch per source (Claude Desktop scheduled tasks, Cowork scheduled tasks, Claude Code crons).
+- **More Claude work:** background agent jobs in the tree; Cowork sessions.
+- **Claude Code:** find sessions the hooks missed; reconnect hooks. Plus open at login and updates.
+
+<details>
+<summary>The Settings window</summary>
+<p><img src="assets/screenshots/settings.png" width="460" alt="The Settings window"></p>
+</details>
 
 ## Install
 
@@ -100,6 +199,7 @@ Sources/
     Models/              AgentSession, Subagent, statuses, ToolDescriber
     Hooks/               hook payloads, Unix socket server, permission replies
     Sessions/            SessionStore (folds hook events into sessions), transcript reading
+    Jobs/                scheduled tasks, Cowork, Claude Code crons, background jobs, cron parser
   MacIsland/             the app
     App/                 entry point, app delegate, first-run setup
     Window/              notch panel, hover tracking, sticky space, notch geometry
@@ -107,7 +207,8 @@ Sources/
     State/               IslandModel: what the island shows and how big it is
     UI/DesignSystem/     Crystal tokens, rim light, glyphs, buttons
     UI/Island/           root view, collapsed island, peeks
-    UI/Panel/            session list, rows, subagents, permission and reply screens
+    UI/Panel/            pages, session tree, jobs page, permission, reply and report panels
+    UI/Settings/         the Settings window
     UI/Support/          layout helpers
 Checks/IslandCoreChecks/ behaviour checks for the core: swift run IslandCoreChecks
 scripts/                 build, install, hooks, icon, signing, release
@@ -115,66 +216,8 @@ scripts/                 build, install, hooks, icon, signing, release
 
 ## How it works
 
-Claude Code hooks send each event as JSON over a Unix socket (`~/.mac-island/island.sock`) to the app. Permission prompts keep the hook waiting until you choose in the island; replies are handed back to Claude through a background Stop hook. The app never reads your project folders.
+Claude Code hooks send each event as JSON over a Unix socket (`~/.mac-island/island.sock`) to the app. Permission prompts keep the hook waiting until you choose in the island; replies are handed back to Claude through a background Stop hook. Jobs are polled from Claude's own files on this Mac (`~/.claude`, Claude Desktop's data, and each project's `.claude/scheduled_tasks.json`, skipping folders behind a macOS privacy prompt); nothing is sent anywhere.
 
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE). Free for personal, educational and other noncommercial use. Commercial use requires permission from the author.
-
-## Features
-
-Screenshots of the island itself, drawn by `MacIsland --render-screenshots <folder>` with demo sessions.
-
-<table>
-  <tr>
-    <td width="50%"><img src="assets/screenshots/compact.png" alt="Collapsed island lit around the notch"></td>
-    <td width="50%"><img src="assets/screenshots/feature-sessions.png" alt="Session list with running subagents"></td>
-  </tr>
-  <tr>
-    <td><b>Status at a glance.</b> The light around the notch says if a session needs you (amber), is working (emerald) or just finished (amethyst).</td>
-    <td><b>Every session in one list.</b> What each one is doing, how long it has been at it, and the subagents it is running.</td>
-  </tr>
-  <tr>
-    <td><img src="assets/screenshots/feature-permission.png" alt="Permission prompt with Deny, Allow and Always allow"></td>
-    <td><img src="assets/screenshots/feature-done.png" alt="Done announcement under the notch"></td>
-  </tr>
-  <tr>
-    <td><b>Answer permission prompts.</b> The full command, the folder and Claude's reason, then Deny, Allow or Always allow (the whole rule is always shown).</td>
-    <td><b>Done announcements.</b> Claude's closing line drops down from the notch when a turn ends.</td>
-  </tr>
-  <tr>
-    <td><img src="assets/screenshots/feature-reply.png" alt="Session detail with a reply field"></td>
-    <td><img src="assets/screenshots/feature-queued.png" alt="A message queued until Claude finishes"></td>
-  </tr>
-  <tr>
-    <td><b>Reply from the island.</b> Read Claude's last message and answer it; the reply lands in the same session.</td>
-    <td><b>Message a busy session.</b> Write while Claude is still working: the message waits and is sent the moment it finishes. Cancel it with ✕.</td>
-  </tr>
-  <tr>
-    <td><img src="assets/screenshots/feature-open.png" alt="Open button with its tooltip"></td>
-    <td><img src="assets/screenshots/feature-remove.png" alt="A hovered session with its remove button"></td>
-  </tr>
-  <tr>
-    <td><b>Jump to the chat.</b> The terminal button (or a click on the title or message) opens the session in Terminal, iTerm2, VS Code and others, or in Claude Desktop.</td>
-    <td><b>Remove a session.</b> Hover a session and click ✕, or right-click it and choose Remove. It comes back if it starts new work. Two-finger swipes always turn pages.</td>
-  </tr>
-  <tr>
-    <td><img src="assets/screenshots/feature-update.png" alt="Update banner at the top of the session list"></td>
-    <td></td>
-  </tr>
-  <tr>
-    <td><b>Updates in one click.</b> New releases show up at the top of the list; Update downloads, checks the signature and restarts on the new version.</td>
-    <td></td>
-  </tr>
-</table>
-
-Also:
-
-- **Claude Desktop.** Code sessions from Claude Desktop's Code tab show up too, under their chat titles.
-- **Subagents.** Running subagents are listed under their session, including ones started before the island was.
-- **Esc and API errors.** A turn stopped with Esc, or by an API error, shows as stopped instead of running forever.
-- **Survives restarts.** Sessions, and a reply you can still send, carry over when the island restarts or updates.
-- **Plan limits.** How much of your Claude plan's 5-hour and weekly limits is used and when each resets, under the session list. Read from Claude Code's status line on this Mac; a status line you already had keeps working.
-- **Cost.** What each conversation and all of today's cost at API prices.
-- **Stays out of the way.** Only the island itself takes clicks; the rest of the screen under its window works as usual. One copy runs at a time.
-
