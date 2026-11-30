@@ -78,11 +78,8 @@ struct SessionsPanel: View {
         }
     }
 
-    static func ordered(_ store: SessionStore) -> [AgentSession] {
-        store.sorted.sorted {
-            $0.displayGroup != $1.displayGroup ? $0.displayGroup.rawValue < $1.displayGroup.rawValue : $0.lastEventAt > $1.lastEventAt
-        }
-    }
+    /// By group, then in start order: a subagent's activity never moves its session (see ListOrder).
+    static func ordered(_ store: SessionStore) -> [AgentSession] { store.sorted }
 
     private func groupTitle(_ title: String, color: Color) -> some View {
         Text(title)
@@ -184,56 +181,11 @@ struct SessionsPanel: View {
     }
 }
 
-/// Something without a Code session above it, for the All page's "No parent" group: Cowork
-/// sessions, Claude Desktop chats and scheduled runs that are busy or waiting for you, and jobs
-/// whose session isn't open.
-enum NoParentItem: Identifiable {
-    case cowork(DesktopSession)
-    case chat(DesktopChat)
-    case run(DesktopSession)
-    case job(BackgroundJob)
-
-    var id: String {
-        switch self {
-        case let .cowork(s): "cowork:\(s.id)"
-        case let .chat(c): "chat:\(c.id)"
-        case let .run(s): "run:\(s.id)"
-        case let .job(j): "job:\(j.id)"
-        }
-    }
-
-    /// Recently quiet Cowork sessions and finished jobs stay this long.
-    static let recent: TimeInterval = 30 * 60
-
+/// The "No parent" rows; listed and ordered by IslandCore's NoParentItem.
+extension NoParentItem {
     @MainActor
     static func items(model: IslandModel, now: Date) -> [NoParentItem] {
-        // Background jobs' own sessions aren't listed, so their jobs come here.
-        let sessions = Dictionary(uniqueKeysWithValues: model.store.listed.map { ($0.id, $0) })
-        var items: [(Int, Date, NoParentItem)] = []
-        for s in model.jobs.coworkSessions(at: now) {
-            let status = s.status(at: now)
-            let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
-            guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent else { continue }
-            items.append((JobsStoreRank.rank(status), at, .cowork(s)))
-        }
-        // Chats: replying, waiting for you, unread, or settled a moment ago.
-        for chat in model.jobs.chats {
-            let rank = model.jobs.chatRank(chat, at: now)
-            guard rank < 3 || now.timeIntervalSince(chat.lastActivityAt) < recent else { continue }
-            items.append((min(rank, 2), chat.lastActivityAt, .chat(chat)))
-        }
-        for run in model.jobs.scheduledRuns {
-            let status = run.status(at: now)
-            // A run Claude Code's hooks already show is listed as that session.
-            guard status == .needsYou || status == .running, run.cliSessionId.flatMap({ sessions[$0] }) == nil else { continue }
-            items.append((JobsStoreRank.rank(status), run.createdAt ?? .distantPast, .run(run)))
-        }
-        for job in model.jobs.jobs where !sessions.keys.contains(where: job.belongs(to:)) {
-            let at = job.lastActivityAt
-            guard job.state == .blocked || job.state == .working || now.timeIntervalSince(at) < recent else { continue }
-            items.append((job.needsYou ? 0 : job.state == .working ? 1 : 2, at, .job(job)))
-        }
-        return items.sorted { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 > $1.1 }.map(\.2)
+        items(sessions: model.store.listed, jobs: model.jobs, now: now)
     }
 
     @MainActor @ViewBuilder
@@ -243,17 +195,6 @@ enum NoParentItem: Identifiable {
         case let .chat(c): ChatRow(model: model, chat: c, now: now)
         case let .run(s): ScheduledRunRow(model: model, run: s, now: now)
         case let .job(j): JobRow(model: model, job: j, now: now, badge: "Job")
-        }
-    }
-}
-
-enum JobsStoreRank {
-    static func rank(_ status: DesktopSession.Status) -> Int {
-        switch status {
-        case .needsYou: 0
-        case .running: 1
-        case .finished: 2
-        case .stopped: 3
         }
     }
 }

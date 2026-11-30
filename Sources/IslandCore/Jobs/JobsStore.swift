@@ -298,7 +298,7 @@ public final class JobsStore {
         var dismissed: [String: Date]?
     }
 
-    /// Cowork sessions, needing you first, then most recently active.
+    /// Cowork sessions, needing you first, then in start order.
     public func coworkSessions(at now: Date = .now) -> [DesktopSession] {
         desktop.filter { s in
             s.source == .cowork && s.scheduledTaskId == nil && !isDismissed(cowork: s)
@@ -307,10 +307,13 @@ public final class JobsStore {
         .sorted { Self.order($0, $1, now: now) }
     }
 
-    /// Runs of scheduled tasks, newest first.
+    /// Runs of scheduled tasks, newest first by when they started; their activity never moves them.
     public var scheduledRuns: [DesktopSession] {
         desktop.filter { $0.scheduledTaskId != nil }
-            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+            .sorted { a, b in
+                let x = a.createdAt ?? .distantPast, y = b.createdAt ?? .distantPast
+                return x != y ? x > y : a.id < b.id
+            }
     }
 
     /// Jobs: the scheduled tasks that repeat, from every source.
@@ -320,6 +323,30 @@ public final class JobsStore {
     public var recurringRuns: [DesktopSession] {
         let ids = Set(recurringTasks.map(\.id))
         return scheduledRuns.filter { $0.scheduledTaskId.map(ids.contains) ?? false }
+    }
+
+    /// The Jobs page's lists. Runs keep their start order (newest first) within each section, so
+    /// a run moves only when its status puts it in another section.
+    public func page(at now: Date) -> JobsPage {
+        let runs = recurringRuns
+        let unreadKeys = Set(items(at: now).filter(isUnseen).map(\.key))
+        var page = JobsPage()
+        page.waiting = runs.filter { $0.status(at: now) == .needsYou }
+        let done = runs.filter { $0.status(at: now) == .finished || $0.status(at: now) == .stopped }
+        page.unread = done.filter { unreadKeys.contains("run:" + $0.id) }
+        page.running = runs.filter { $0.status(at: now) == .running }
+        let tasks = recurringTasks
+        // Soonest first; ties (and jobs with nothing due) by name, as `tasks` is sorted.
+        page.upcoming = tasks.filter(\.enabled).enumerated()
+            .sorted { a, b in
+                let x = a.element.nextRun(after: now) ?? .distantFuture, y = b.element.nextRun(after: now) ?? .distantFuture
+                return x != y ? x < y : a.offset < b.offset
+            }
+            .map(\.element)
+        page.paused = tasks.filter { !$0.enabled }
+        // One line per job, its latest run already read.
+        page.recent = Self.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: .max)
+        return page
     }
 
     /// The newest run of each job, newest first, at most `limit` of them: a job that ran three
@@ -423,11 +450,11 @@ public final class JobsStore {
     }
 
     /// Chats waiting for you first, then those generating, then unread replies, then the rest,
-    /// most recently active first within each.
+    /// in start order within each (see ListOrder).
     public func chatList(at now: Date = .now) -> [DesktopChat] {
         chats.sorted { a, b in
             let ra = chatRank(a, at: now), rb = chatRank(b, at: now)
-            return ra != rb ? ra < rb : a.lastActivityAt > b.lastActivityAt
+            return ra != rb ? ra < rb : ListOrder.started(a.createdAt ?? .distantPast, a.id, before: b.createdAt ?? .distantPast, b.id)
         }
     }
 
@@ -448,10 +475,12 @@ public final class JobsStore {
         }
     }
 
+    /// By status, then in start order (see ListOrder): new activity doesn't move a row.
     static func order(_ a: DesktopSession, _ b: DesktopSession, now: Date) -> Bool {
         let ra = rank(a.status(at: now)), rb = rank(b.status(at: now))
         if ra != rb { return ra < rb }
-        return (a.lastActivityAt ?? .distantPast) > (b.lastActivityAt ?? .distantPast)
+        return ListOrder.started(a.createdAt ?? a.lastActivityAt ?? .distantPast, a.id,
+                                 before: b.createdAt ?? b.lastActivityAt ?? .distantPast, b.id)
     }
 }
 
@@ -465,6 +494,24 @@ public enum JobsLight: Sendable, Equatable {
         guard count > 0 else { return nil }
         if needsYou { self = .needsYou } else if unread > 0 { self = .unread } else if running { self = .running } else { self = .idle }
     }
+}
+
+/// The Jobs page's sections, top to bottom.
+public struct JobsPage: Sendable, Equatable {
+    /// Runs waiting for the person (Action required), newest first.
+    public var waiting: [DesktopSession] = []
+    /// Finished runs not opened yet, newest first.
+    public var unread: [DesktopSession] = []
+    /// Runs under way, newest first.
+    public var running: [DesktopSession] = []
+    /// Jobs due next, soonest first.
+    public var upcoming: [ScheduledTask] = []
+    /// Paused jobs, listed after the upcoming ones.
+    public var paused: [ScheduledTask] = []
+    /// The latest read run of each job, newest first.
+    public var recent: [DesktopSession] = []
+
+    public init() {}
 }
 
 /// What happened and what's due on one day, for the Jobs page's day view.

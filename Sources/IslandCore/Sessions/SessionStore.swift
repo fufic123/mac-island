@@ -79,12 +79,8 @@ public final class SessionStore {
         return now.timeIntervalSince(s.lastEventAt) > limit
     }
 
-    /// Attention first, then working, done, idle; most recent first within a group.
-    public var sorted: [AgentSession] {
-        listed.sorted {
-            $0.status != $1.status ? $0.status < $1.status : $0.lastEventAt > $1.lastEventAt
-        }
-    }
+    /// As the list shows them: by group, then in start order (see ListOrder).
+    public var sorted: [AgentSession] { ListOrder.sessions(listed) }
 
     public var needsAttention: Bool { listed.contains { $0.status.needsAttention } }
     public var isAnyWorking: Bool { listed.contains { $0.status == .working } }

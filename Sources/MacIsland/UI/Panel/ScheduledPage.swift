@@ -16,17 +16,7 @@ struct ScheduledPage: View {
     var body: some View {
         let tasks = model.jobs.recurringTasks
         let runs = model.jobs.recurringRuns
-        let unreadKeys = Set(model.jobs.items(at: now).filter(model.jobs.isUnseen).map(\.key))
-        let waiting = runs.filter { $0.status(at: now) == .needsYou }
-        let done = runs.filter { $0.status(at: now) == .finished || $0.status(at: now) == .stopped }
-        let unread = done.filter { unreadKeys.contains("run:" + $0.id) }
-        let running = runs.filter { $0.status(at: now) == .running }
-        let upcoming = tasks.filter(\.enabled)
-            .sorted { ($0.nextRun(after: now) ?? .distantFuture) < ($1.nextRun(after: now) ?? .distantFuture) }
-        let paused = tasks.filter { !$0.enabled }
-        let prefs = model.prefs
-        // One line per job, its latest run already read.
-        let recent = JobsStore.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: .max)
+        let jobsPage = model.jobs.page(at: now)
         let picked = model.selectedJobsDay
         VStack(alignment: .leading, spacing: 0) {
             WeekStrip(tasks: tasks, runs: runs, now: now, selected: picked, picked: picked,
@@ -36,7 +26,8 @@ struct ScheduledPage: View {
             if let picked {
                 dayView(picked)
             } else {
-                lists(waiting: waiting, unread: unread, running: running, upcoming: upcoming, paused: paused, recent: recent)
+                lists(waiting: jobsPage.waiting, unread: jobsPage.unread, running: jobsPage.running,
+                      upcoming: jobsPage.upcoming, paused: jobsPage.paused, recent: jobsPage.recent)
             }
         }
     }

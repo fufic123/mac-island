@@ -177,7 +177,7 @@ struct TreeKids: View {
 
     var body: some View {
         let ids = Set(subagents.map(\.id))
-        let roots = subagents.filter { $0.parentId.map { !ids.contains($0) } ?? true }
+        let roots = ListOrder.subagents(subagents).filter { $0.parentId.map { !ids.contains($0) } ?? true }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(roots) { agent in agentNode(agent, depth: 0) }
             ForEach(jobs) { job in JobNode(job: job, now: now, actions: actions) }
@@ -185,7 +185,7 @@ struct TreeKids: View {
         .modifier(TreeIndent(nested: nested))
     }
 
-    private func children(of id: String) -> [Subagent] { subagents.filter { $0.parentId == id } }
+    private func children(of id: String) -> [Subagent] { ListOrder.subagents(subagents.filter { $0.parentId == id }) }
 
     private func agentNode(_ agent: Subagent, depth: Int) -> AnyView {
         let kids = depth < 4 ? children(of: agent.id) : []
