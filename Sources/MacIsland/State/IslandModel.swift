@@ -153,6 +153,8 @@ final class IslandModel {
     }
     /// The collapsed "+N idle" row was opened.
     var showsIdle = false
+    /// The Jobs page's Upcoming list was opened; folded by default, kept until the app quits.
+    var showsUpcoming = false
     /// The plan's usage limits as Claude Code last reported them; nil before the first report.
     var limits: UsageLimits?
     let prefs = Preferences.shared

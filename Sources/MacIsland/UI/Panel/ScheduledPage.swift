@@ -2,39 +2,97 @@ import SwiftUI
 import IslandCore
 
 /// Jobs: recurring scheduled tasks from every source (Claude Desktop's Code tab, Cowork, Claude
-/// Code crons), each with a small badge for its source. A week strip of past results and
-/// upcoming runs, then what runs now, what's next (paused jobs dimmed), and the last few runs.
-/// One-off tasks are reminders, not jobs, and stay out.
+/// Code crons), each with a small badge for its source. What needs the person comes first: runs
+/// waiting for them, finished runs not opened yet, then what runs now. Below that a week strip of
+/// past results and upcoming runs, what's next (folded by default, paused jobs dimmed), and the
+/// last few runs already read. One-off tasks are reminders, not jobs, and stay out.
 struct ScheduledPage: View {
     let model: IslandModel
     let now: Date
 
+    /// Row id the Upcoming header reports for hover highlighting.
+    static let upcomingToggleId = "__upcoming-toggle"
+
     var body: some View {
         let tasks = model.jobs.recurringTasks
         let runs = model.jobs.recurringRuns
-        let running = runs.filter { $0.status(at: now) == .running || $0.status(at: now) == .needsYou }
+        let unreadKeys = Set(model.jobs.items(at: now).filter(model.jobs.isUnseen).map(\.key))
+        let waiting = runs.filter { $0.status(at: now) == .needsYou }
+        let done = runs.filter { $0.status(at: now) == .finished || $0.status(at: now) == .stopped }
+        let unread = done.filter { unreadKeys.contains("run:" + $0.id) }
+        let running = runs.filter { $0.status(at: now) == .running }
         let upcoming = tasks.filter(\.enabled)
             .sorted { ($0.nextRun(after: now) ?? .distantFuture) < ($1.nextRun(after: now) ?? .distantFuture) }
         let paused = tasks.filter { !$0.enabled }
-        let recent = runs.filter { $0.status(at: now) == .finished || $0.status(at: now) == .stopped }.prefix(5)
+        let recent = done.filter { !unreadKeys.contains("run:" + $0.id) }.prefix(5)
+        let attention = !waiting.isEmpty || !unread.isEmpty || !running.isEmpty
         VStack(alignment: .leading, spacing: 0) {
-            WeekStrip(tasks: tasks, runs: runs, now: now)
-                .padding(.horizontal, 4)
-                .padding(.top, 4)
+            if !waiting.isEmpty {
+                section("Action required", color: Crystal.amberText)
+                ForEach(waiting) { runRow($0) }
+            }
+            if !unread.isEmpty {
+                section("Unread", color: Crystal.amethystText)
+                ForEach(unread) { unreadRow($0) }
+            }
             if !running.isEmpty {
                 section("Running now", color: Crystal.emerald)
                 ForEach(running) { runRow($0) }
             }
+            WeekStrip(tasks: tasks, runs: runs, now: now)
+                .padding(.horizontal, 4)
+                .padding(.top, attention ? 12 : 4)
             if !upcoming.isEmpty || !paused.isEmpty {
-                section("Upcoming", color: Crystal.secondary)
-                ForEach(upcoming) { taskRow($0) }
-                ForEach(paused) { taskRow($0).opacity(0.6) }
+                upcomingHeader(count: upcoming.count + paused.count, next: upcoming.first?.nextRun(after: now))
+                if model.showsUpcoming {
+                    ForEach(upcoming) { taskRow($0) }
+                    ForEach(paused) { taskRow($0).opacity(0.6) }
+                }
             }
             if !recent.isEmpty {
                 section("Recent runs", color: Crystal.secondary)
                 ForEach(Array(recent)) { pastRow($0) }
             }
         }
+    }
+
+    /// "Upcoming 4 · next 22:00 ⌄": folds the schedules away; the week strip already shows when
+    /// they run. Open or shut stays as left until the app quits.
+    private func upcomingHeader(count: Int, next: Date?) -> some View {
+        let hovered = model.hoveredSessionId == Self.upcomingToggleId
+        let open = model.showsUpcoming
+        return HStack(spacing: 7) {
+            Text("Upcoming")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovered ? Crystal.text : Crystal.secondary)
+            Text("\(count)")
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(Crystal.tertiary)
+            Spacer(minLength: 8)
+            if !open, let next {
+                Text("next \(Moment.when(next, now: now))")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(Crystal.tertiary)
+            }
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(hovered ? Crystal.secondary : Crystal.tertiary)
+                .rotationEffect(.degrees(open ? 180 : 0))
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
+        .glassEdge(RoundedRectangle(cornerRadius: 10, style: .continuous), strength: 0.6, visible: hovered)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(Crystal.expand) { model.showsUpcoming.toggle() }
+        }
+        .pointingHand()
+        .reportsRowFrame(Self.upcomingToggleId)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Upcoming, \(count) jobs, \(open ? "expanded" : "collapsed")")
     }
 
     private func section(_ title: String, color: Color) -> some View {
@@ -65,6 +123,31 @@ struct ScheduledPage: View {
             onTap: { model.jobs.markSeen("run:\(run.id)"); if let url = run.openURL { model.openURL?(url) } }
         ) {
             DesktopGlyph(status: status)
+        }
+    }
+
+    /// A finished run not opened yet: its result and when, bright until it's read.
+    private func unreadRow(_ run: DesktopSession) -> some View {
+        let status = run.status(at: now)
+        let task = model.jobs.task(run.scheduledTaskId)
+        let id = "run:\(run.id)"
+        let at = run.lastActivityAt ?? run.createdAt ?? now
+        return ItemRow(
+            id: id,
+            title: task?.name ?? run.displayTitle,
+            badge: (task?.source ?? run.source).badge,
+            richSubtitle: Text(ScheduleFormat.result(status).capitalized).foregroundColor(ScheduleFormat.color(status))
+                + Text(" · \(Moment.when(at, now: now))"),
+            time: ScheduleFormat.duration(run, now: now),
+            height: 46,
+            isHovered: model.hoveredSessionId == id,
+            onTap: { model.jobs.markSeen(id); if let url = run.openURL { model.openURL?(url) } }
+        ) {
+            if status == .finished {
+                Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
+            } else {
+                DesktopGlyph(status: status)
+            }
         }
     }
 
