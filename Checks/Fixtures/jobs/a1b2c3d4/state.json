@@ -1,0 +1,22 @@
+{
+  "state": "blocked",
+  "detail": "backend refactored (412 tests pass); awaiting approval of the widget contract",
+  "tempo": "blocked",
+  "inFlight": {"tasks": 0, "queued": 0, "kinds": [], "drainableMonitors": 0},
+  "tokens": 199066,
+  "needs": "confirm: remove submissionToken from the payload?",
+  "suggestedReply": "Yes, remove it and update the contract",
+  "output": null,
+  "children": [{"id": "8392", "href": "https://github.com/acme/widgets/pull/8392", "kind": "pr"}],
+  "template": "bg",
+  "intent": "Refactor the submission flow\nand keep the contract in sync",
+  "name": "Submission refactor",
+  "nameSource": "auto",
+  "sessionId": "6f7d709c-b3eb-4a59-bf65-df6dd4d2962f",
+  "resumeSessionId": "05c56469-6824-401c-955e-37c6efb2f6a9",
+  "daemonShort": "a1b2c3d4",
+  "cwd": "/Users/me/widgets",
+  "createdAt": "2026-09-01T06:51:42.440Z",
+  "updatedAt": "2026-09-02T12:32:51.952Z",
+  "backend": "daemon"
+}

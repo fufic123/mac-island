@@ -1,0 +1,167 @@
+import Foundation
+
+/// A pull request a job opened, from its `children` with kind "pr".
+public struct LinkedPR: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let href: String
+
+    public init(id: String, href: String) {
+        self.id = id
+        self.href = href
+    }
+
+    /// "#142 mac-island" from a GitHub link; the id alone otherwise.
+    public var label: String {
+        let parts = (URL(string: href)?.pathComponents ?? []).filter { $0 != "/" }
+        if let i = parts.firstIndex(of: "pull"), i >= 2, i + 1 < parts.count {
+            return "#\(parts[i + 1]) \(parts[i - 1])"
+        }
+        return id.allSatisfy(\.isNumber) ? "#\(id)" : id
+    }
+
+    /// Only web links open, since the file is written by an agent.
+    public var url: URL? {
+        guard let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+}
+
+/// A Claude Code background job (`claude --bg`): ~/.claude/jobs/<id>/state.json.
+public struct BackgroundJob: Identifiable, Sendable, Equatable {
+    public enum State: String, Sendable { case working, blocked, done, stopped }
+
+    public let id: String
+    public var name: String?
+    public var intent: String?
+    public var state: State = .working
+    public var tempo: String?
+    public var detail: String?
+    /// What it is waiting for from the user.
+    public var needs: String?
+    /// The answer Claude Code offers for `needs`.
+    public var suggestedReply: String?
+    public var tasks = 0
+    public var queued = 0
+    public var tokens: Int?
+    public var cwd: String?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+    /// The job's own Claude Code session.
+    public var sessionId: String?
+    /// The conversation it was started from or resumes.
+    public var resumeSessionId: String?
+    public var prs: [LinkedPR] = []
+    /// Claude's last words in the timeline.
+    public var lastText: String?
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    public var needsYou: Bool { state == .blocked }
+
+    public var title: String {
+        if let name, !name.isEmpty { return name }
+        if let line = intent?.split(separator: "\n").first { return String(line) }
+        return id
+    }
+
+    /// Whether the job hangs off this Code session.
+    public func belongs(to sessionId: String) -> Bool {
+        self.sessionId == sessionId || resumeSessionId == sessionId
+    }
+}
+
+public enum BackgroundJobs {
+    public static let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/jobs")
+    /// Older jobs are history, unless one still waits for the user.
+    public static let window: TimeInterval = 24 * 3600
+
+    /// Every job worth showing, newest first.
+    public static func read(root: URL = root, now: Date = .now) -> [BackgroundJob] {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return [] }
+        var jobs: [BackgroundJob] = []
+        for dir in dirs {
+            guard let data = fm.contents(atPath: dir.appendingPathComponent("state.json").path),
+                  var job = parse(data, id: dir.lastPathComponent) else { continue }
+            if let last = lastTimelineEntry(dir.appendingPathComponent("timeline.jsonl")) {
+                if let at = last.at, at > (job.updatedAt ?? .distantPast) { job.updatedAt = at }
+                job.lastText = last.text
+            }
+            let at = job.updatedAt ?? job.createdAt ?? .distantPast
+            guard job.needsYou || now.timeIntervalSince(at) < window else { continue }
+            jobs.append(job)
+        }
+        return jobs.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+    }
+
+    public static func parse(_ data: Data, id: String) -> BackgroundJob? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var job = BackgroundJob(id: id)
+        job.name = text(json["name"])
+        job.intent = text(json["intent"])
+        job.state = switch (json["state"] as? String)?.lowercased() {
+        case "blocked", "waiting", "needs_input": .blocked
+        case "done", "finished", "complete", "completed": .done
+        case "stopped", "failed", "error", "killed", "exited": .stopped
+        default: .working
+        }
+        job.tempo = text(json["tempo"])
+        job.detail = text(json["detail"])
+        job.needs = text(json["needs"])
+        job.suggestedReply = text(json["suggestedReply"])
+        if let inFlight = json["inFlight"] as? [String: Any] {
+            job.tasks = (inFlight["tasks"] as? NSNumber)?.intValue ?? 0
+            job.queued = (inFlight["queued"] as? NSNumber)?.intValue ?? 0
+        }
+        job.tokens = (json["tokens"] as? NSNumber)?.intValue
+        job.cwd = text(json["cwd"])
+        job.createdAt = DesktopDate.parse(json["createdAt"])
+        job.updatedAt = DesktopDate.parse(json["updatedAt"])
+        job.sessionId = text(json["sessionId"])
+        job.resumeSessionId = text(json["resumeSessionId"])
+        job.prs = (json["children"] as? [[String: Any]] ?? []).compactMap { child in
+            guard (child["kind"] as? String)?.lowercased() == "pr", let href = child["href"] as? String else { return nil }
+            return LinkedPR(id: text(child["id"]) ?? href, href: href)
+        }
+        return job
+    }
+
+    private static func text(_ value: Any?) -> String? {
+        if let n = value as? NSNumber { return n.stringValue }
+        guard let s = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        return s
+    }
+
+    /// The last line of the timeline (its end only; it grows long).
+    private static func lastTimelineEntry(_ url: URL) -> (at: Date?, text: String?)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd(), size > 0 else { return nil }
+        try? handle.seek(toOffset: size > 32_768 ? size - 32_768 : 0)
+        guard let data = try? handle.readToEnd() else { return nil }
+        for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            let text = (obj["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (DesktopDate.parse(obj["at"]), text?.isEmpty == false ? text : nil)
+        }
+        return nil
+    }
+}
+
+/// Dates as Claude writes them: epoch milliseconds (or seconds), or ISO 8601 text.
+enum DesktopDate {
+    static func parse(_ value: Any?) -> Date? {
+        if let n = value as? NSNumber {
+            let v = n.doubleValue
+            guard v > 0 else { return nil }
+            return Date(timeIntervalSince1970: v > 100_000_000_000 ? v / 1000 : v)
+        }
+        guard let s = value as? String, !s.isEmpty else { return nil }
+        if let v = Double(s) { return parse(NSNumber(value: v)) }
+        return (try? Date(s, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))
+            ?? (try? Date(s, strategy: .iso8601))
+    }
+}

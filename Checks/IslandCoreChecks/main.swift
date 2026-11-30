@@ -313,5 +313,90 @@ MainActor.assumeIsolated {
     check(store.sessions[sid] == nil, "an ended session stays ended")
 }
 
+/// Fixture files for the readers, next to this folder: Checks/Fixtures.
+let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Fixtures")
+
+@MainActor
+func runJobChecks() {
+    let utc = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    let now = try! Date("2026-11-30T12:00:00Z", strategy: .iso8601)
+
+    // Background jobs: ~/.claude/jobs/<id>/state.json.
+    let jobs = BackgroundJobs.read(root: fixtures.appendingPathComponent("jobs"), now: now)
+    let blocked = jobs.first { $0.id == "a1b2c3d4" }
+    check(blocked?.needsYou == true && blocked?.needs == "confirm: remove submissionToken from the payload?",
+          "a blocked job needs you, with what it waits for")
+    check(blocked?.suggestedReply == "Yes, remove it and update the contract", "a blocked job carries its suggested reply")
+    check(blocked?.prs.map(\.label) == ["#8392 widgets"] && blocked?.prs.first?.url != nil, "a job's PR is read from its children")
+    check(blocked?.lastText == "Should I remove submissionToken from the payload?", "a job's last words come from its timeline")
+    check(blocked?.belongs(to: "05c56469-6824-401c-955e-37c6efb2f6a9") == true && blocked?.title == "Submission refactor",
+          "a job is matched to the session it came from")
+    check(!jobs.contains { $0.id == "old00001" }, "a finished job older than a day is left out")
+    let working = jobs.first { $0.id == "w0rk0001" }
+    check(working?.state == .working && working?.tasks == 2 && working?.queued == 1 && working?.prs.count == 1,
+          "a working job's progress is read and non-PR children are ignored")
+    check(LinkedPR(id: "1", href: "file:///etc/passwd").url == nil, "only web links of a PR open")
+
+    // Cron: next runs of standard 5-field expressions.
+    let daily = CronSchedule("0 22 * * *")
+    check(daily?.next(after: now, calendar: utc) == now.addingTimeInterval(10 * 3600) && daily?.summary == "Daily 22:00",
+          "a daily cron runs next tonight")
+    // 30 Nov 2026 is a Monday; Saturday 5 Dec at 12:00 the next weekday run is Monday 8:00.
+    let weekdays = CronSchedule("0 8 * * 1-5")
+    let saturday = now.addingTimeInterval(5 * 86400)
+    check(weekdays?.next(after: saturday, calendar: utc) == saturday.addingTimeInterval(44 * 3600) && weekdays?.summary == "Weekdays 08:00",
+          "a weekday cron skips the weekend")
+    check(CronSchedule("*/15 * * * *")?.next(after: now.addingTimeInterval(60), calendar: utc) == now.addingTimeInterval(15 * 60),
+          "a stepped cron runs on the next step")
+    check(CronSchedule("30 9 1 jan,jul *")?.next(after: now, calendar: utc) == (try! Date("2027-01-01T09:30:00Z", strategy: .iso8601)),
+          "month names and day of month work")
+    check(CronSchedule("0 14 * * 7")?.summary == "Sundays 14:00", "7 means Sunday")
+    check(CronSchedule("61 * * * *") == nil && CronSchedule("0 8 * *") == nil, "an unreadable cron is rejected")
+
+    // Claude Desktop: scheduled tasks, their runs, Cowork sessions.
+    let snapshot = DesktopActivityReader(base: fixtures.appendingPathComponent("desktop")).read(now: now)
+    let store = JobsStore()
+    store.load(jobs: jobs, snapshot: snapshot)
+    let nightly = store.task("nightly-changelog")
+    check(store.tasks.count == 4 && nightly?.nextRun(after: now, calendar: utc) == now.addingTimeInterval(10 * 3600),
+          "scheduled tasks are read with their next run")
+    check(store.task("backup-check")?.nextRun(after: now) == nil && store.task("quarterly")?.scheduleSummary == "Once",
+          "a paused task has no next run; a one-off task says Once")
+    check(store.task("inbox-triage")?.skips.count == 1, "skipped runs are read")
+    let run = store.scheduledRuns.first
+    check(store.scheduledRuns.count == 1 && run.map { store.task($0.scheduledTaskId)?.name } == "Nightly changelog draft"
+          && run?.status(at: now) == .finished, "a scheduled run is linked to its task and finished")
+    check(!snapshot.sessions.contains { $0.title == "An ordinary Code chat" }, "plain Code chats are left to the hooks")
+    check(nightly?.openURL?.absoluteString == "claude://claude.ai/epitaxy/scheduled/nightly-changelog",
+          "a Code scheduled task opens its page in Claude Desktop")
+    let cowork = store.coworkSessions(at: now)
+    check(cowork.first?.title == "Q4 vendor contracts review" && cowork.first?.status(at: now) == .needsYou,
+          "a Cowork session waiting for the person needs you and comes first")
+    check(cowork.contains { $0.title == "Competitor pricing table" && $0.status(at: now) == .running },
+          "a Cowork session still working is running")
+    check(!cowork.contains { $0.title == "Archived task" }, "archived Cowork sessions are left out")
+    check(store.needsYou(at: now), "the store knows something needs you")
+
+    // Subagents of subagents name their parent in their metadata.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nest-\(UUID().uuidString)")
+    let subagents = dir.appendingPathComponent("s1/subagents")
+    try! FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+    try! #"{"description":"Plan","spawnDepth":1}"#.write(to: subagents.appendingPathComponent("agent-p1.meta.json"), atomically: true, encoding: .utf8)
+    try! #"{"description":"Dig","parentAgentId":"p1","spawnDepth":2}"#.write(to: subagents.appendingPathComponent("agent-c1.meta.json"), atomically: true, encoding: .utf8)
+    let transcript = dir.appendingPathComponent("s1.jsonl").path
+    let infos = Transcript.subagents(sessionTranscript: transcript)
+    check(infos.first { $0.id == "c1" }?.parentId == "p1" && infos.first { $0.id == "p1" }?.parentId == nil,
+          "a subagent's parent is read from its metadata")
+    let sessions = SessionStore()
+    sessions.apply(envelope(["hook_event_name": "UserPromptSubmit", "transcript_path": transcript]))
+    sessions.apply(envelope(["hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": ["description": "Other"]]))
+    sessions.apply(envelope(["hook_event_name": "SubagentStart", "agent_id": "c1"]))
+    check(sessions.sessions["s1"]?.subagents.first?.parentId == "p1" && sessions.sessions["s1"]?.pendingAgentTasks.count == 1,
+          "a nested subagent hangs off its parent and leaves the top-level launch alone")
+}
+
+runJobChecks()
+
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

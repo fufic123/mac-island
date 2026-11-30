@@ -1,0 +1,228 @@
+import Foundation
+
+/// Which part of Claude Desktop wrote a record: its Code tab (claude-code-sessions) or Cowork
+/// (local-agent-mode-sessions).
+public enum DesktopSource: String, Sendable { case code, cowork }
+
+/// A scheduled task from Claude Desktop's scheduled-tasks.json.
+public struct ScheduledTask: Identifiable, Sendable, Equatable {
+    public let id: String
+    public var name: String
+    public var cron: CronSchedule?
+    public var cronExpression: String?
+    /// One-off tasks run once at this time.
+    public var fireAt: Date?
+    public var enabled = true
+    public var lastRunAt: Date?
+    public var lastScheduledFor: Date?
+    public var model: String?
+    public var cwd: String?
+    public var source: DesktopSource
+    /// Runs the scheduler skipped (asleep, offline, a limit), newest last.
+    public var skips: [Date] = []
+    /// A run that failed to start is being retried.
+    public var retrying = false
+
+    public init(id: String, name: String, source: DesktopSource) {
+        self.id = id
+        self.name = name
+        self.source = source
+    }
+
+    /// The next run, or nil while paused or once a one-off task is past.
+    public func nextRun(after date: Date, calendar: Calendar = .current) -> Date? {
+        guard enabled else { return nil }
+        if let cron { return cron.next(after: date, calendar: calendar) }
+        if let fireAt, fireAt > date { return fireAt }
+        return nil
+    }
+
+    /// Upcoming runs in a time range, for the week strip.
+    public func runs(after start: Date, until end: Date, calendar: Calendar = .current) -> [Date] {
+        guard enabled else { return [] }
+        if let cron { return cron.occurrences(after: start, until: end, limit: 50, calendar: calendar) }
+        if let fireAt, fireAt > start, fireAt <= end { return [fireAt] }
+        return []
+    }
+
+    public var scheduleSummary: String {
+        if let cron { return cron.summary }
+        if fireAt != nil { return "Once" }
+        return cronExpression ?? "No schedule"
+    }
+
+    /// Claude Desktop's page for the task: Cowork's at /scheduled-task, Code's at /epitaxy/scheduled
+    /// (the routes its own notifications use).
+    public var openURL: URL? {
+        guard id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil else { return nil }
+        let path = source == .cowork ? "scheduled-task" : "epitaxy/scheduled"
+        return URL(string: "claude://claude.ai/\(path)/\(id)")
+    }
+}
+
+/// A Claude Desktop session record (local_*.json): a Cowork task or a scheduled task's run.
+public struct DesktopSession: Identifiable, Sendable, Equatable {
+    public enum Status: Sendable, Equatable { case running, needsYou, finished, stopped }
+
+    public let id: String
+    public var source: DesktopSource
+    public var title: String?
+    public var sessionType: String?
+    public var spaceId: String?
+    public var scheduledTaskId: String?
+    /// The Claude Code session behind it, when there is one.
+    public var cliSessionId: String?
+    public var createdAt: Date?
+    public var lastActivityAt: Date?
+    /// When a turn last started or ended.
+    public var lastTurnEdgeAt: Date?
+    /// The app stopped while a permission prompt or question waited for the person.
+    public var needsInput = false
+    public var isArchived = false
+    public var completedTurns: Int?
+
+    public init(id: String, source: DesktopSource) {
+        self.id = id
+        self.source = source
+    }
+
+    /// Activity this long after the turn's last edge, recently, means a turn is under way: the
+    /// app moves the edge when a turn starts and again when it ends, and bumps the activity time
+    /// as the turn works.
+    static let busyGap: TimeInterval = 3
+    static let quietLimit: TimeInterval = 10 * 60
+
+    public func status(at now: Date) -> Status {
+        if needsInput { return .needsYou }
+        let activity = lastActivityAt ?? createdAt ?? .distantPast
+        if now.timeIntervalSince(activity) < Self.quietLimit {
+            if let edge = lastTurnEdgeAt, activity.timeIntervalSince(edge) > Self.busyGap { return .running }
+            // Just started: nothing finished yet.
+            if (completedTurns ?? 0) == 0, lastTurnEdgeAt == nil || lastTurnEdgeAt == createdAt { return .running }
+        }
+        if completedTurns == 0 { return .stopped }
+        return .finished
+    }
+
+    public var displayTitle: String {
+        guard let title, !title.isEmpty else { return source == .cowork ? "Cowork task" : "Scheduled run" }
+        return title
+    }
+
+    /// Opens the session in Claude Desktop, the way its own menus do.
+    public var openURL: URL? {
+        guard id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "claude://code/continue?session=\(id)")
+    }
+}
+
+public struct DesktopSnapshot: Sendable, Equatable {
+    public var tasks: [ScheduledTask] = []
+    public var sessions: [DesktopSession] = []
+    public init(tasks: [ScheduledTask] = [], sessions: [DesktopSession] = []) {
+        self.tasks = tasks
+        self.sessions = sessions
+    }
+}
+
+/// Reads Claude Desktop's Cowork sessions, scheduled tasks and their runs from
+/// ~/Library/Application Support/Claude, re-parsing only files that changed. The format is the
+/// app's private one, so every field is optional and anything unreadable is skipped.
+public final class DesktopActivityReader: @unchecked Sendable {
+    public static let base = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Claude")
+    private let roots: [(URL, DesktopSource)]
+    private var cache: [URL: (Date, DesktopSession?)] = [:]
+    private let lock = NSLock()
+    /// Session records untouched for longer are past the week strip and Recent runs.
+    public static let sessionWindow: TimeInterval = 8 * 24 * 3600
+
+    public init(base: URL = base) {
+        roots = [(base.appendingPathComponent("claude-code-sessions"), .code),
+                 (base.appendingPathComponent("local-agent-mode-sessions"), .cowork)]
+    }
+
+    public func read(now: Date = .now, tasks wantTasks: Bool = true, cowork wantCowork: Bool = true) -> DesktopSnapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        var snapshot = DesktopSnapshot()
+        let fm = FileManager.default
+        for (root, source) in roots {
+            // <root>/<account>/<org>/… two levels down; deeper folders are the app's own stores.
+            for account in Self.children(root) where account.lastPathComponent != "skills-plugin" {
+                for org in Self.children(account) {
+                    if wantTasks, let data = fm.contents(atPath: org.appendingPathComponent("scheduled-tasks.json").path) {
+                        snapshot.tasks += Self.parseTasks(data, source: source)
+                    }
+                    guard wantTasks || (wantCowork && source == .cowork) else { continue }
+                    let files = (try? fm.contentsOfDirectory(at: org, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                             options: [.skipsHiddenFiles])) ?? []
+                    for file in files where file.lastPathComponent.hasPrefix("local_") && file.pathExtension == "json" {
+                        guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                              now.timeIntervalSince(modified) < Self.sessionWindow else { continue }
+                        let session: DesktopSession?
+                        if let cached = cache[file], cached.0 == modified {
+                            session = cached.1
+                        } else {
+                            session = fm.contents(atPath: file.path).flatMap { Self.parseSession($0, source: source) }
+                            cache[file] = (modified, session)
+                        }
+                        guard let session, !session.isArchived else { continue }
+                        // Code sessions reach the island through hooks; only their scheduled runs count here.
+                        if session.scheduledTaskId != nil ? wantTasks : (source == .cowork && wantCowork) {
+                            snapshot.sessions.append(session)
+                        }
+                    }
+                }
+            }
+        }
+        return snapshot
+    }
+
+    private static func children(_ url: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                                                        options: [.skipsHiddenFiles])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+    }
+
+    public static func parseTasks(_ data: Data, source: DesktopSource) -> [ScheduledTask] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["scheduledTasks"] as? [[String: Any]] else { return [] }
+        let skips = json["recordedSkips"] as? [String: Any] ?? [:]
+        let retries = json["runRetries"] as? [String: Any] ?? [:]
+        return list.compactMap { item in
+            guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+            let name = (item["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+            var task = ScheduledTask(id: id, name: name, source: source)
+            task.cronExpression = item["cronExpression"] as? String
+            task.cron = task.cronExpression.flatMap(CronSchedule.init)
+            task.fireAt = DesktopDate.parse(item["fireAt"])
+            task.enabled = item["enabled"] as? Bool ?? true
+            task.lastRunAt = DesktopDate.parse(item["lastRunAt"])
+            task.lastScheduledFor = DesktopDate.parse(item["lastScheduledFor"])
+            task.model = item["model"] as? String
+            task.cwd = item["cwd"] as? String
+            task.skips = (skips[id] as? [[String: Any]] ?? []).compactMap { DesktopDate.parse($0["at"]) }.sorted()
+            task.retrying = retries[id] != nil
+            return task
+        }
+    }
+
+    public static func parseSession(_ data: Data, source: DesktopSource) -> DesktopSession? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = json["sessionId"] as? String else { return nil }
+        var s = DesktopSession(id: id, source: source)
+        s.title = (json["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.sessionType = json["sessionType"] as? String
+        s.spaceId = json["spaceId"] as? String
+        s.scheduledTaskId = (json["scheduledTaskId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        s.cliSessionId = json["cliSessionId"] as? String
+        s.createdAt = DesktopDate.parse(json["createdAt"])
+        s.lastActivityAt = DesktopDate.parse(json["lastActivityAt"])
+        s.lastTurnEdgeAt = DesktopDate.parse(json["lastTurnEdgeAt"])
+        s.needsInput = json["interruptedAwaitingPerson"] as? Bool ?? false
+        s.isArchived = json["isArchived"] as? Bool ?? false
+        s.completedTurns = (json["completedTurns"] as? NSNumber)?.intValue
+        return s
+    }
+}
