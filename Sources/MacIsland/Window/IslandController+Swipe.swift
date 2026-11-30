@@ -117,6 +117,8 @@ extension IslandController {
         let pages = model.pages
         let i = pages.firstIndex(of: model.currentPage) ?? 0
         let pastEnd = (i == 0 && dx > 0) || (i == pages.count - 1 && dx < 0)
+        // The height at the swipe's start holds until the cursor next moves (see heldBodyHeight).
+        if !model.isPageDragging { model.holdPanelHeight() }
         model.isPageDragging = true
         model.pageDrag = pastEnd ? dx * 0.25 : dx
     }

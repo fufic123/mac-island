@@ -16,6 +16,9 @@ final class IslandController {
     private var holdOpenRect: NSRect?
     private var lastHoverRect: NSRect?
     private var lastSelectedSessionId: String?
+    /// Where the cursor was at the last hover update: only a cursor that actually moved can
+    /// leave the island.
+    private var lastMouse: NSPoint?
     let swipeState = SwipeState()
     private var panel: IslandPanel?
     private var hosting: NSView?
@@ -252,9 +255,9 @@ final class IslandController {
     /// Hover hit zone in screen coordinates for the current state.
     /// It always reaches past the top screen edge: a cursor pinned against the edge
     /// reports y == maxY, which a plain rect would treat as outside.
-    private func hoverRect() -> NSRect? {
+    private func hoverRect(size: CGSize? = nil) -> NSRect? {
         guard let geometry else { return nil }
-        let size = model.currentSize
+        let size = size ?? model.currentSize
         let slop = model.isExpanded ? 0 : hoverSlop
         let top = geometry.screenFrame.maxY + hoverSlop
         let bottom = geometry.screenFrame.maxY - size.height - slop
@@ -302,6 +305,13 @@ final class IslandController {
             holdOpenRect = nil
         }
         let inside = rect.contains(mouse) || holdOpenRect != nil
+        let moved = lastMouse.map { $0 != mouse } ?? true
+        lastMouse = mouse
+        // A held page height lets go once the cursor moves within the page's own height.
+        if moved, model.isExpanded, model.heldBodyHeight > 0, !model.isInPageTurnGrace,
+           let natural = hoverRect(size: model.naturalPanelSize), natural.contains(mouse) {
+            model.releasePanelHeight()
+        }
         updateClickThrough(mouse)
         updatePointer(mouse, inside: inside)
         if holdClosedUntilExit {
@@ -340,11 +350,15 @@ final class IslandController {
             expandWork = nil
             // Stay open while typing a reply or on a first-run screen, even if the cursor wanders off.
             guard model.isExpanded, !model.isComposing, !model.isPinnedOpen, collapseWork == nil else { return }
+            // Only a real exit collapses: the cursor moved and is outside. The island resizing
+            // under a still cursor isn't one, and neither is anything just after a page turn.
+            guard moved, !model.isInPageTurnGrace else { return }
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.collapseWork = nil
-                    guard !self.model.isComposing, !self.model.isPinnedOpen else { return }
+                    guard !self.model.isComposing, !self.model.isPinnedOpen, !self.model.isInPageTurnGrace,
+                          let rect = self.hoverRect(), !rect.contains(NSEvent.mouseLocation) else { return }
                     self.model.isExpanded = false
                     self.model.selectedSessionId = nil
                     self.reshowConnectedPeek()

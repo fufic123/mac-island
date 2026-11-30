@@ -111,11 +111,20 @@ final class IslandModel {
                 page = .all
                 pageDrag = 0
                 isPageDragging = false
+                heldBodyHeight = 0
             }
         }
     }
     /// The page shown while the island is open.
     var page: PanelPage = .all
+    /// After a page turn the open panel keeps the taller of the two pages' heights, so a
+    /// shorter page never shrinks the island out from under the cursor (which used to read as
+    /// the cursor leaving, and collapsed it). Let go on collapse, or once the cursor really
+    /// moves inside the page's own height.
+    var heldBodyHeight: CGFloat = 0
+    /// When the page last turned: for a moment after, nothing collapses the island.
+    @ObservationIgnored var pageTurnedAt: Date = .distantPast
+    static let pageTurnGrace: TimeInterval = 0.6
     /// How far two fingers have dragged the pages, following them (negative: towards the next).
     var pageDrag: CGFloat = 0
     var isPageDragging = false
@@ -229,8 +238,27 @@ final class IslandModel {
     func turnPage(by step: Int) {
         let pages = pages
         guard let i = pages.firstIndex(of: currentPage) else { return }
-        page = pages[min(max(i + step, 0), pages.count - 1)]
+        show(page: pages[min(max(i + step, 0), pages.count - 1)])
     }
+
+    /// Turns to a page while open, holding the panel's height (see heldBodyHeight).
+    func show(page: PanelPage) {
+        holdPanelHeight()
+        self.page = page
+    }
+
+    /// Keeps the panel at least as tall as it is now; a swipe calls this as it starts.
+    func holdPanelHeight() {
+        guard isExpanded else { return }
+        pageTurnedAt = .now
+        if panelBodyHeight > heldBodyHeight { heldBodyHeight = panelBodyHeight }
+    }
+
+    func releasePanelHeight() {
+        if heldBodyHeight != 0 { heldBodyHeight = 0 }
+    }
+
+    var isInPageTurnGrace: Bool { Date.now.timeIntervalSince(pageTurnedAt) < Self.pageTurnGrace }
 
     // MARK: Jobs
 
@@ -356,6 +384,12 @@ final class IslandModel {
     }
 
     var panelSize: CGSize {
+        let height = notchHeight + max(panelBodyHeight, heldBodyHeight, 40)
+        return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
+    }
+
+    /// The open panel at its current page's own height, ignoring a held height.
+    var naturalPanelSize: CGSize {
         let height = notchHeight + max(panelBodyHeight, 40)
         return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
     }

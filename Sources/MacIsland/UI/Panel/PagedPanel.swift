@@ -141,7 +141,7 @@ struct PagedPanel: View {
                         .frame(width: isCurrent ? 16 : 6, height: 6)
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
-                        .onTapGesture { model.page = p }
+                        .onTapGesture { model.show(page: p) }
                         .pointingHand()
                         .accessibilityLabel(p.title + (model.needsYou(on: p) ? ", needs you" : "") + (isCurrent ? ", current" : ""))
                 }
