@@ -39,18 +39,47 @@ struct PagedPanel: View {
         }
     }
 
+    /// The notch row: the page's name in the left ear, a short count in the right one. Both
+    /// stay out of the span the camera notch covers (on screens without one, the fallback width).
     private func header(pages: [PanelPage], current: PanelPage, index: Int) -> some View {
         HStack {
-            Text(pages.count > 1 ? "Claude" : "Claude Code").fontWeight(.semibold)
-            Spacer()
-            Text(current == .all ? SessionsPanel.headerCount(model: model, now: now) : "\(current.title) · \(index + 1) of \(pages.count)")
+            Text(pages.count > 1 ? headerTitle(current) : "Claude Code")
+                .fontWeight(.semibold)
+                .besideNotch(islandWidth: IslandModel.panelWidth, notchWidth: model.notchWidth,
+                             edgeInset: 22, alignment: .leading)
+                .animation(nil, value: current)
+            Spacer(minLength: 0)
+            Text(headerCount(current))
                 .monospacedDigit()
+                .besideNotch(islandWidth: IslandModel.panelWidth, notchWidth: model.notchWidth,
+                             edgeInset: 22, alignment: .trailing)
         }
         .font(.system(size: 13))
         .foregroundStyle(Crystal.secondary)
         .padding(.horizontal, 22)
         .frame(height: model.notchHeight)
         .reportsRowFrame(Self.headerId)
+    }
+
+    private func headerTitle(_ page: PanelPage) -> String {
+        switch page {
+        case .all: "Claude"
+        case .code: "Claude Code"
+        case .cowork, .jobs: page.title
+        }
+    }
+
+    /// "3 active", "4 sessions", "2 jobs": short enough for the ear.
+    private func headerCount(_ page: PanelPage) -> String {
+        switch page {
+        case .all: return SessionsPanel.headerCount(model: model, now: now)
+        case .code, .cowork:
+            let n = count(page)
+            return n == 1 ? "1 session" : "\(n) sessions"
+        case .jobs:
+            let n = count(page)
+            return n == 1 ? "1 job" : "\(n) jobs"
+        }
     }
 
     private func strip(pages: [PanelPage], index: Int) -> some View {
