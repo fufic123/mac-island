@@ -56,7 +56,7 @@ struct ChatRow: View {
     let now: Date
 
     var body: some View {
-        let status = chat.status(at: now)
+        let status = model.jobs.chatStatus(chat, at: now)
         let unread = model.jobs.isUnread(chat, at: now)
         let id = "chat:\(chat.id)"
         ItemRow(

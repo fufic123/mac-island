@@ -1,0 +1,4 @@
+{"clientState": {"queries": [{"queryKey": ["chat_conversation_list", {"orgUuid": "org-1"}, "infinite"], "state": {"data": {"pages": [{"data": [
+  {"uuid": "0000000a-0000-4000-8000-00000000000a", "name": "Quick question", "created_at": "2026-11-30T11:50:00Z", "updated_at": "2026-11-30T11:55:00.100000Z", "last_settled_at": "2026-11-30T11:55:00Z", "last_read_at": "2026-11-30T11:55:00Z", "current_leaf_message_uuid": "leaf-a1", "is_archived": false},
+  {"uuid": "0000000b-0000-4000-8000-00000000000b", "name": "Short reply", "created_at": "2026-11-30T11:50:00Z", "updated_at": "2026-11-30T11:56:00.100000Z", "last_settled_at": "2026-11-30T11:56:00Z", "last_read_at": "2026-11-30T11:56:00Z", "current_leaf_message_uuid": "leaf-b1", "is_archived": false}
+]}]}}}]}}

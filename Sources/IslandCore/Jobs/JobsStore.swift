@@ -37,6 +37,19 @@ public final class JobsStore {
     /// item is still around.
     @ObservationIgnored private var present: Set<String> = []
     @ObservationIgnored private var hasLoaded = false
+    /// What the last load knew of each chat, to notice a prompt going in and a reply arriving.
+    @ObservationIgnored private var chatMemory: [String: ChatMemory] = [:]
+    private struct ChatMemory {
+        var leafId: String?
+        var settledAt: Date?
+        var pendingSince: Date?
+        var running: Bool
+    }
+    /// Chats whose reply settled between two loads without ever being seen replying (a short
+    /// reply Desktop cached only once done), with when that was noticed. They show as replying
+    /// for a moment, so the reply is seen arriving.
+    public private(set) var chatArrivals: [String: Date] = [:]
+    public static let chatArrivalFlash: TimeInterval = 4
 
     @ObservationIgnored private let reader: DesktopActivityReader
     @ObservationIgnored private let chatReader: DesktopChatReader
@@ -96,6 +109,7 @@ public final class JobsStore {
         }
         let jobs = jobs.filter { shows("job:" + $0.id, activity: $0.lastActivityAt) }
         var snapshot = snapshot
+        snapshot.chats = noteChatTurns(snapshot.chats, now: now)
         snapshot.chats = snapshot.chats.filter { shows("chat:" + $0.id, activity: $0.lastTurnAt) }
         for s in snapshot.sessions where s.source == .cowork && s.scheduledTaskId == nil {
             _ = shows("cowork:" + s.id, activity: Self.activity(s))
@@ -354,12 +368,46 @@ public final class JobsStore {
 
     // MARK: Chats
 
+    /// Compares the chats with the last load: a new message with no reply settled since is a
+    /// prompt in flight; a reply settled without the chat ever showing as replying flashes.
+    private func noteChatTurns(_ chats: [DesktopChat], now: Date) -> [DesktopChat] {
+        var arrivals = chatArrivals.filter { now.timeIntervalSince($0.value) < Self.chatArrivalFlash }
+        var memory: [String: ChatMemory] = [:]
+        let result = chats.map { chat in
+            var chat = chat
+            if let before = chatMemory[chat.id] {
+                if (chat.settledAt ?? .distantPast) > (before.settledAt ?? .distantPast) {
+                    if !before.running { arrivals[chat.id] = now }
+                } else if let leaf = chat.leafId, before.leafId.map({ $0 != leaf }) ?? false {
+                    chat.pendingSince = now
+                } else {
+                    chat.pendingSince = before.pendingSince
+                }
+            }
+            memory[chat.id] = ChatMemory(leafId: chat.leafId, settledAt: chat.settledAt, pendingSince: chat.pendingSince,
+                                         running: chat.status(at: now) == .running)
+            return chat
+        }
+        chatMemory = memory
+        if arrivals != chatArrivals { chatArrivals = arrivals }
+        return result
+    }
+
+    /// The chat's status as the island shows it: a reply that arrived unseen reads as replying
+    /// for a moment first.
+    public func chatStatus(_ chat: DesktopChat, at now: Date = .now) -> DesktopChat.Status {
+        let status = chat.status(at: now)
+        guard status == .finished, let at = chatArrivals[chat.id], now.timeIntervalSince(at) < Self.chatArrivalFlash
+        else { return status }
+        return .running
+    }
+
     /// A finished reply stays unread in the island this long at most.
     public static let chatUnreadWindow: TimeInterval = 12 * 3600
 
     /// A reply finished that the person hasn't read, in Claude or by opening it from the island.
     public func isUnread(_ chat: DesktopChat, at now: Date = .now) -> Bool {
-        guard chat.status(at: now) == .finished, chat.unreadInClaude, let settled = chat.settledAt,
+        guard chatStatus(chat, at: now) == .finished, chat.unreadInClaude, let settled = chat.settledAt,
               now.timeIntervalSince(settled) < Self.chatUnreadWindow else { return false }
         return seenAt["chat:" + chat.id].map { $0 < settled } ?? true
     }
@@ -374,7 +422,7 @@ public final class JobsStore {
     }
 
     public func chatRank(_ chat: DesktopChat, at now: Date) -> Int {
-        switch chat.status(at: now) {
+        switch chatStatus(chat, at: now) {
         case .needsYou: 0
         case .running: 1
         case .finished: isUnread(chat, at: now) ? 2 : 3

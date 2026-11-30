@@ -464,6 +464,65 @@ func runJobChecks() {
         check(chatStore.isUnread(again, at: now.addingTimeInterval(61)), "a later reply is unread again")
     }
 
+    // Chat turns noticed between loads of Desktop's cache: a prompt going in, a short reply.
+    do {
+        let url = fixtures.appendingPathComponent("chat-turns/cache.json")
+        let cache = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        let first = DesktopChatReader.parse(cache)
+        func turn(_ id: String) -> DesktopChat { first.first { $0.id.hasPrefix(id) }! }
+        check(turn("0000000a").leafId == "leaf-a1", "a chat's newest message id is read from its row")
+        let turns = JobsStore()
+        turns.load(jobs: [], snapshot: DesktopSnapshot(chats: first), now: now)
+        check(turns.chats.allSatisfy { turns.chatStatus($0, at: now) == .finished } && turns.chatArrivals.isEmpty,
+              "chats found settled at launch are just finished")
+        // A prompt goes in to A (its newest message changes, nothing settles); B's short reply is
+        // cached only once done.
+        var a = turn("0000000a"), b = turn("0000000b")
+        a.leafId = "leaf-a2"
+        b.leafId = "leaf-b2"
+        b.settledAt = now.addingTimeInterval(3)
+        b.readAt = nil
+        let t1 = now.addingTimeInterval(5)
+        turns.load(jobs: [], snapshot: DesktopSnapshot(chats: [a, b]), now: t1)
+        let a1 = turns.chats.first { $0.id == a.id }!, b1 = turns.chats.first { $0.id == b.id }!
+        check(turns.chatStatus(a1, at: t1) == .running && a1.startedAt == t1,
+              "a new message with no reply settled since is replying, without a cached transcript")
+        check(turns.chatStatus(b1, at: t1) == .running && !turns.isUnread(b1, at: t1),
+              "a reply that arrived between two reads shows as replying for a moment")
+        check(turns.chatStatus(b1, at: t1.addingTimeInterval(5)) == .finished && turns.isUnread(b1, at: t1.addingTimeInterval(5)),
+              "then it turns into an unread reply")
+        // A's reply settles: it was seen replying, so it doesn't flash again.
+        a.leafId = "leaf-a3"
+        a.settledAt = now.addingTimeInterval(8)
+        a.readAt = nil
+        let t2 = now.addingTimeInterval(10)
+        turns.load(jobs: [], snapshot: DesktopSnapshot(chats: [a, b]), now: t2)
+        let a2 = turns.chats.first { $0.id == a.id }!
+        check(turns.chatStatus(a2, at: t2) == .finished && turns.isUnread(a2, at: t2) && a2.pendingSince == nil,
+              "a reply seen being written turns unread as soon as it settles")
+        // A prompt with no settle is let go after ten minutes.
+        a.leafId = "leaf-a4"
+        let t3 = now.addingTimeInterval(20)
+        turns.load(jobs: [], snapshot: DesktopSnapshot(chats: [a, b]), now: t3)
+        let a3 = turns.chats.first { $0.id == a.id }!
+        check(a3.status(at: t3) == .running && a3.status(at: t3.addingTimeInterval(11 * 60)) == .finished,
+              "a new message that never gets a reply stops replying after ten minutes")
+
+        // Claude Desktop closed mid-reply: its cache stops changing and stops vouching for it.
+        var live = DesktopChat(id: "0000000c-0000-4000-8000-00000000000c")
+        live.isLive = true
+        live.liveSince = now.addingTimeInterval(-120)
+        live.cacheAt = now.addingTimeInterval(-60)
+        check(live.status(at: now) == .running, "a live chat in a fresh cache is replying")
+        live.cacheAt = now.addingTimeInterval(-11 * 60)
+        check(live.status(at: now) == .finished, "a live chat in a cache untouched for ten minutes isn't replying")
+        var sent = DesktopChat(id: "0000000d-0000-4000-8000-00000000000d")
+        sent.lastPromptAt = now.addingTimeInterval(-30)
+        sent.cacheAt = now.addingTimeInterval(-30)
+        check(sent.status(at: now) == .running && sent.status(at: now.addingTimeInterval(10 * 60 + 1)) == .finished,
+              "a prompt sent before Desktop closed isn't replying once the cache goes quiet")
+    }
+
     // Jobs are recurring scheduled tasks only: a one-off task and a background agent job aren't.
     check(store.recurringTasks.map(\.id).sorted() == ["backup-check", "inbox-triage", "nightly-changelog"],
           "a one-off task isn't a job")

@@ -25,6 +25,14 @@ public struct DesktopChat: Identifiable, Sendable, Equatable {
     public var lastPromptAt: Date?
     /// The start of Claude's last reply, from the same transcript.
     public var lastReply: String?
+    /// The chat's newest message (current_leaf_message_uuid): it changes when a prompt goes in.
+    public var leafId: String?
+    /// When the cache this row came from was written. Desktop rewrites it as chats change; one
+    /// that stopped changing (Desktop quit) can't vouch for a reply still being written.
+    public var cacheAt: Date?
+    /// Set by the store when the chat got a new message and no reply has settled since: the
+    /// person sent something, even when Desktop hasn't cached the transcript to show it.
+    public var pendingSince: Date?
 
     public init(id: String) {
         self.id = id
@@ -34,19 +42,27 @@ public struct DesktopChat: Identifiable, Sendable, Equatable {
     static let liveLimit: TimeInterval = 60 * 60
     /// A prompt this long without a settled reply is taken as lost, not pending.
     static let promptLimit: TimeInterval = 10 * 60
+    /// A cache not rewritten for this long (Claude Desktop closed or asleep) says nothing about a
+    /// reply still being written.
+    public static let cacheLimit: TimeInterval = 10 * 60
 
     public func status(at now: Date) -> Status {
         if needsInput { return .needsYou }
+        // Replying only while Desktop keeps its cache current.
+        if let cacheAt, now.timeIntervalSince(cacheAt) > Self.cacheLimit { return .finished }
         if isLive, now.timeIntervalSince(liveSince ?? updatedAt ?? createdAt ?? .distantPast) < Self.liveLimit { return .running }
-        // Sent, and nothing has settled since.
-        if let prompt = lastPromptAt, prompt > (settledAt ?? .distantPast).addingTimeInterval(1),
-           now.timeIntervalSince(prompt) < Self.promptLimit { return .running }
+        // Sent, and nothing has settled since: from the cached transcript, or a new message the
+        // store noticed.
+        let settled = (settledAt ?? .distantPast).addingTimeInterval(1)
+        for sent in [lastPromptAt, pendingSince].compactMap({ $0 }) where sent > settled {
+            if now.timeIntervalSince(sent) < Self.promptLimit { return .running }
+        }
         return .finished
     }
 
     /// When the reply being shown started, for the running clock.
     public var startedAt: Date? {
-        [liveSince, lastPromptAt].compactMap { $0 }.max() ?? updatedAt
+        [liveSince, lastPromptAt, pendingSince].compactMap { $0 }.max() ?? updatedAt
     }
 
     /// The latest thing that happened in the chat.
@@ -132,7 +148,7 @@ public final class DesktopChatReader: @unchecked Sendable {
                 continue
             }
             looked[file.path] = (modified, size, true)
-            let chats = Self.parse(cache)
+            let chats = Self.parse(cache).map { var chat = $0; chat.cacheAt = modified; return chat }
             last = (file.path, modified, chats)
             return Self.recent(chats, now: now)
         }
@@ -211,6 +227,7 @@ public final class DesktopChatReader: @unchecked Sendable {
         chat.settledAt = DesktopDate.parse(row["last_settled_at"])
         chat.readAt = DesktopDate.parse(row["last_read_at"])
         chat.isArchived = row["is_archived"] as? Bool ?? false
+        chat.leafId = row["current_leaf_message_uuid"] as? String
         return chat
     }
 
