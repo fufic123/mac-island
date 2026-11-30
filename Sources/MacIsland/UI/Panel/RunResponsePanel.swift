@@ -120,14 +120,17 @@ struct RunResponsePanel: View {
                         let key = "response:\(run.id)"
                         let long = Disclosure.isLong(response)
                         let open = model.expandedLists.contains(key)
-                        Text(Self.markdown(response))
+                        let text = Self.markdown(response)
+                        let lines = long && !open ? Disclosure.previewLines : nil
+                        Text(text)
                             .font(.system(size: 14))
                             .lineSpacing(3)
                             .foregroundStyle(Crystal.body)
-                            .lineLimit(long && !open ? Disclosure.previewLines : nil)
+                            .lineLimit(lines)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
-                            .textCursor()
+                            // The hand over links, the arrow over the rest.
+                            .linkCursors(text, fontSize: 14, lineSpacing: 3, lineLimit: lines)
                             // The response can echo untrusted content (web pages, files), so only
                             // web links open; file:// and app URL schemes are dropped.
                             .environment(\.openURL, OpenURLAction { url in
