@@ -7,7 +7,8 @@ private let log = Logger(subsystem: "com.fufic123.macisland", category: "focus")
 /// Brings the terminal running a session to the front, down to the exact tab when possible.
 @MainActor
 enum TerminalFocuser {
-    static func focus(_ session: AgentSession) {
+    /// `onFail` runs when nothing could be opened for the session, so the click isn't lost silently.
+    static func focus(_ session: AgentSession, onFail: @escaping @MainActor () -> Void = {}) {
         log.info("focus \(session.projectName, privacy: .private) term=\(session.termProgram ?? "-", privacy: .public) tty=\(session.tty ?? "-", privacy: .public) pid=\(session.pid ?? -1)")
         // Sessions found from transcripts (or whose hook didn't pass TERM_PROGRAM / the tty) still
         // have a pid: the hosting app and the process's terminal tell the same thing.
@@ -19,6 +20,14 @@ enum TerminalFocuser {
             log.info("opened Claude Desktop chat")
             return
         }
+        // A background job runs under Claude Code's daemon, with no terminal or window: it opens
+        // with `claude attach`. Claude Code's record of the process says which job it is.
+        let jobId = session.jobId ?? session.pid.flatMap { ClaudeSessionRegistry.record(pid: $0) }
+            .flatMap { $0.sessionId == session.id ? $0.jobId : nil }
+        if let jobId {
+            if !attach(jobId: jobId) { onFail() }
+            return
+        }
         let termProgram = session.termProgram ?? session.pid.flatMap(owningBundleId).flatMap(termProgram(forBundle:))
         let tty = session.tty ?? session.pid.flatMap(ttyName)
         // The tty arrives over the socket, so accept only the "ttysNNN" shape and pass it
@@ -27,18 +36,19 @@ enum TerminalFocuser {
            tty.range(of: "^ttys?[0-9]{1,4}$", options: .regularExpression) != nil,
            let script = tabScript(termProgram: termProgram) {
             runAppleScript(script, argument: "/dev/\(tty)") { ok in
-                if !ok { activateOwningApp(of: session) }
+                if !ok, !activateOwningApp(of: session) { onFail() }
             }
-        } else {
-            activateOwningApp(of: session)
+        } else if !activateOwningApp(of: session) {
+            onFail()
         }
     }
 
     /// Opens a background job (`claude --bg`) in a new Terminal window with `claude attach <id>`,
     /// for a job whose session isn't open anywhere. The id comes from a folder name, so only the
     /// short hex shape `claude --bg` prints is accepted, and it reaches AppleScript as an argument.
-    static func attach(jobId id: String) {
-        guard id.range(of: "^[0-9a-f]{6,16}$", options: .regularExpression) != nil else { return }
+    @discardableResult
+    static func attach(jobId id: String) -> Bool {
+        guard id.range(of: "^[0-9a-f]{6,16}$", options: .regularExpression) != nil else { return false }
         let script = """
         on run argv
         tell application "Terminal"
@@ -50,6 +60,7 @@ enum TerminalFocuser {
         runAppleScript(script, argument: id) { ok in
             log.info("attach job in Terminal: \(ok ? "ok" : "failed", privacy: .public)")
         }
+        return true
     }
 
     private static func termProgram(forBundle id: String) -> String? {
@@ -135,8 +146,13 @@ enum TerminalFocuser {
     }
 
     /// Fallback for any terminal/IDE: walk up from Claude's pid to the GUI app hosting it.
-    private static func activateOwningApp(of session: AgentSession) {
-        guard var pid = session.pid else { return }
+    /// False when there's no such app (no pid, the process is gone, or it runs outside any app).
+    @discardableResult
+    private static func activateOwningApp(of session: AgentSession) -> Bool {
+        guard var pid = session.pid else {
+            log.error("No process known for session \(session.id, privacy: .public)")
+            return false
+        }
         var chain: [pid_t] = []
         for _ in 0..<20 {
             chain.append(pid)
@@ -163,12 +179,13 @@ enum TerminalFocuser {
                     NSWorkspace.shared.openApplication(at: url, configuration: config)
                 }
                 log.info("activated \(app.bundleIdentifier ?? "?", privacy: .public)")
-                return
+                return true
             }
             guard let parent = parentPid(of: pid) else { break }
             pid = parent
         }
         log.error("No GUI app found for session \(session.id, privacy: .public)")
+        return false
     }
 
     private static func parentPid(of pid: pid_t) -> pid_t? {

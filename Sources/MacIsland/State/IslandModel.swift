@@ -17,6 +17,8 @@ struct Peek: Equatable {
         case connected
         /// Onboarding: the first session appeared; the one time hovering is suggested.
         case firstSession(project: String)
+        /// A click found no window for a session whose Claude still runs (e.g. inside tmux).
+        case unreachable(project: String)
     }
 
     let id = UUID()
@@ -51,6 +53,7 @@ struct Peek: Equatable {
         // Stays until the first session shows up.
         case .connected: 24 * 3600
         case .firstSession: 8
+        case .unreachable: 4
         }
     }
 
@@ -59,7 +62,7 @@ struct Peek: Equatable {
         case .permission, .question: .amber
         case .done: .amethyst
         case .allowed, .ruleAdded, .replied: .emerald
-        case .denied, .connected: .obsidian
+        case .denied, .connected, .unreachable: .obsidian
         case .firstSession: .emerald
         }
     }

@@ -156,11 +156,14 @@ public struct ClaudeProcess: Sendable, Equatable {
     public let cwd: String
     /// "ttys004", or nil for one without a terminal (Claude Desktop runs it that way).
     public let tty: String?
+    /// The conversation it runs, from Claude Code's record of the process; nil when there's none.
+    public var sessionId: String?
 
-    public init(pid: Int32, cwd: String, tty: String?) {
+    public init(pid: Int32, cwd: String, tty: String?, sessionId: String? = nil) {
         self.pid = pid
         self.cwd = cwd
         self.tty = tty
+        self.sessionId = sessionId
     }
 }
 
@@ -175,6 +178,7 @@ public enum ClaudeProcesses {
         size = count * MemoryLayout<kinfo_proc>.stride
         guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return [] }
         let n = size / MemoryLayout<kinfo_proc>.stride
+        let records = Dictionary(ClaudeSessionRegistry.all().map { ($0.pid, $0) }) { a, _ in a }
         var result: [ClaudeProcess] = []
         for i in 0..<n {
             var info = procs[i]
@@ -192,7 +196,13 @@ public enum ClaudeProcesses {
                 let s = String(cString: cName)
                 tty = s.hasPrefix("tty") ? s : nil
             }
-            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty))
+            // A record written before this process started was left by an earlier one with the same pid.
+            let start = info.kp_proc.p_un.__p_starttime
+            let started = Date(timeIntervalSince1970: TimeInterval(start.tv_sec))
+            let record = records[pid].flatMap { r in
+                r.startedAt.map { started > $0.addingTimeInterval(SessionLiveness.clockSlack) } == true ? nil : r
+            }
+            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty, sessionId: record?.sessionId))
         }
         return result
     }

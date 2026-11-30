@@ -68,7 +68,7 @@ final class IslandController {
             onFocus: { [weak self] in
                 store.markSeen(sessionId: $0.id)
                 // Demo sessions have no terminal.
-                if self?.demo == nil { TerminalFocuser.focus($0) }
+                if self?.demo == nil { self?.jump(to: $0) }
                 self?.dismissAfterAction()
             },
             onDecide: { store.decide(sessionId: $0, requestId: $1, decision: $2) },
@@ -216,6 +216,17 @@ final class IslandController {
         panel.setFrame(frame, display: true)
     }
 
+    /// Opens where the session runs. When nothing can be opened, a session whose Claude is gone
+    /// leaves the list; one whose Claude still runs somewhere without a window says so.
+    private func jump(to session: AgentSession) {
+        TerminalFocuser.focus(session) { [weak self] in
+            guard let self else { return }
+            if !self.store.dropIfUnreachable(sessionId: session.id) {
+                self.showPeek(Peek(kind: .unreachable(project: session.projectName)))
+            }
+        }
+    }
+
     // MARK: Jobs
 
     /// A background job opens where it runs: its own session's terminal when the island knows it,
@@ -224,7 +235,7 @@ final class IslandController {
         guard demo == nil else { return dismissAfterAction() }
         if let session = job.sessionId.flatMap({ store.sessions[$0] }) {
             store.markSeen(sessionId: session.id)
-            TerminalFocuser.focus(session)
+            TerminalFocuser.focus(session) { TerminalFocuser.attach(jobId: job.id) }
         } else {
             TerminalFocuser.attach(jobId: job.id)
         }
@@ -243,7 +254,7 @@ final class IslandController {
             jobsLog.info("open cron's session \(id, privacy: .public)\(opens ? "" : " (demo: not opened)", privacy: .public)")
             if opens {
                 store.markSeen(sessionId: id)
-                TerminalFocuser.focus(session)
+                jump(to: session)
             }
         }
         dismissAfterAction()

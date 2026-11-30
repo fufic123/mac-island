@@ -57,6 +57,7 @@ struct PeekContent: View {
         case .denied: Glyph(symbol: "xmark", color: Crystal.secondary, size: 14, weight: .bold)
         case .connected: Glyph(symbol: "checkmark", color: Crystal.text, weight: .bold)
         case .firstSession: Equalizer()
+        case .unreachable: Glyph(symbol: "questionmark", color: Crystal.secondary, size: 14, weight: .bold)
         }
     }
 
@@ -71,6 +72,7 @@ struct PeekContent: View {
         case .ruleAdded: "Rule added"
         case .connected: "Connected"
         case .firstSession: "Started"
+        case .unreachable: "Can't open"
         }
     }
 
@@ -79,7 +81,7 @@ struct PeekContent: View {
         case .permission, .question: Crystal.amberText
         case .done: Crystal.amethystText
         case .allowed, .ruleAdded, .replied: Crystal.emerald
-        case .denied, .connected: Crystal.secondary
+        case .denied, .connected, .unreachable: Crystal.secondary
         case .firstSession: Crystal.emerald
         }
     }
@@ -111,6 +113,8 @@ struct PeekContent: View {
         case let .firstSession(project):
             Self.news(project, "started")
                 + Text("\nHover the notch any time to see your sessions").font(.system(size: 13)).foregroundStyle(Crystal.tertiary)
+        case let .unreachable(project):
+            Self.news(project, "has no window to open")
         }
     }
 

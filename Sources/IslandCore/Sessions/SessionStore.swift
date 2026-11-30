@@ -49,7 +49,7 @@ public final class SessionStore {
     @ObservationIgnored private var discoveryCheckedAt: Date = .distantPast
 
     /// Finished/idle sessions without a known pid are dropped after this long.
-    public static let staleAfter: TimeInterval = 30 * 60
+    nonisolated public static let staleAfter: TimeInterval = 30 * 60
     /// Ignore clicks this soon after a request appears or after the previous decision, so a
     /// click aimed at something else can't approve a request that just slid under the cursor.
     public static let decisionGuardInterval: TimeInterval = 0.6
@@ -487,24 +487,59 @@ public final class SessionStore {
         sessions[sessionId]?.permissionRequestId = nil
     }
 
-    /// Drops sessions whose Claude process is gone (terminal closed without SessionEnd).
-    public func prune(now: Date = .now) {
+    /// Drops sessions with no conversation left to go back to: the process exited (terminal
+    /// closed without SessionEnd), its pid now belongs to another process, the process moved on
+    /// to another conversation, or there never was a process and the session has gone quiet.
+    /// Also pins the process of sessions that didn't know it and notes background jobs, from
+    /// Claude Code's own records. See SessionLiveness.
+    public func prune(now: Date = .now, probe: ProcessProbe = .system) {
+        let records = probe.liveRecords()
+        let bySession = Dictionary(records.values.map { ($0.sessionId, $0) }) {
+            ($0.updatedAt ?? .distantPast) >= ($1.updatedAt ?? .distantPast) ? $0 : $1
+        }
         for (id, s) in sessions {
-            let dead: Bool
-            if let pid = s.pid {
-                dead = kill(pid, 0) != 0 && errno == ESRCH
-            } else {
-                dead = s.status >= .done && now.timeIntervalSince(s.lastEventAt) > Self.staleAfter
-            }
-            if dead {
-                if let path = s.transcriptPath { costMeter.forget(transcriptPath: path) }
-                releaseResponder(for: id)
-                releaseReplyWaiter(for: id)
-                sessions[id] = nil
-                transcriptChecked[id] = nil
-                ended[id] = now
+            if s.pid == nil, let record = bySession[id] { sessions[id]?.pid = record.pid }
+            if let pid = sessions[id]?.pid, let record = records[pid], record.sessionId == id, record.jobId != s.jobId {
+                sessions[id]?.jobId = record.jobId
             }
         }
+        var newestByPid: [Int32: AgentSession] = [:]
+        for s in sessions.values {
+            guard let pid = s.pid else { continue }
+            if newestByPid[pid].map({ $0.lastEventAt < s.lastEventAt }) ?? true { newestByPid[pid] = s }
+        }
+        for (id, s) in sessions {
+            let verdict = SessionLiveness.verdict(for: s, process: s.pid.map(probe.facts), record: s.pid.flatMap { records[$0] },
+                                                  supersededBy: s.pid.flatMap { newestByPid[$0] }, now: now)
+            if case let .gone(reason) = verdict {
+                drop(id, now: now)
+                log.info("dropped \(s.projectName, privacy: .private) pid=\(s.pid ?? -1): \(reason, privacy: .public)")
+            }
+        }
+    }
+
+    /// A click on the session found nothing to open. A session whose process is gone, or that
+    /// never had one, is dropped and true returned; one whose process still runs stays (false).
+    @discardableResult
+    public func dropIfUnreachable(sessionId: String, now: Date = .now, probe: ProcessProbe = .system) -> Bool {
+        guard let s = sessions[sessionId] else { return true }
+        if let pid = s.pid {
+            let records = probe.liveRecords()
+            let verdict = SessionLiveness.verdict(for: s, process: probe.facts(pid), record: records[pid], now: now)
+            if verdict == .live { return false }
+        }
+        drop(sessionId, now: now)
+        log.info("dropped \(s.projectName, privacy: .private): nothing to open")
+        return true
+    }
+
+    private func drop(_ id: String, now: Date) {
+        if let path = sessions[id]?.transcriptPath { costMeter.forget(transcriptPath: path) }
+        releaseResponder(for: id)
+        releaseReplyWaiter(for: id)
+        sessions[id] = nil
+        transcriptChecked[id] = nil
+        ended[id] = now
     }
 
     /// The user looked at the session: its finished turn no longer counts as unread.
@@ -568,6 +603,13 @@ public final class SessionStore {
         url.deletingLastPathComponent().appendingPathComponent("dismissed.json")
     }
 
+    /// Sessions that ended, kept across restarts so transcript discovery doesn't bring them back.
+    private static func endedFile(next url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent("ended.json")
+    }
+
+    @ObservationIgnored private var lastSavedEnded: Data?
+
     public func save(to url: URL) {
         // A week is plenty: by then a removed session's process is long gone.
         dismissed = dismissed.filter { Date.now.timeIntervalSince($0.value) < 7 * 24 * 3600 }
@@ -575,22 +617,32 @@ public final class SessionStore {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if (try? data.write(to: Self.dismissedFile(next: url), options: .atomic)) != nil { lastSavedDismissed = data }
         }
+        ended = ended.filter { Date.now.timeIntervalSince($0.value) < Self.discoveryWindow * 2 }
+        if let data = try? JSONEncoder().encode(ended), data != lastSavedEnded {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? data.write(to: Self.endedFile(next: url), options: .atomic)) != nil { lastSavedEnded = data }
+        }
         guard let data = try? JSONEncoder().encode(Array(sessions.values)), data != lastSaved else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if (try? data.write(to: url, options: .atomic)) != nil { lastSaved = data }
     }
 
-    public func restore(from url: URL) {
+    public func restore(from url: URL, probe: ProcessProbe = .system) {
         if let data = try? Data(contentsOf: Self.dismissedFile(next: url)),
            let saved = try? JSONDecoder().decode([String: Date].self, from: data) {
             dismissed = saved
             lastSavedDismissed = data
         }
+        if let data = try? Data(contentsOf: Self.endedFile(next: url)),
+           let saved = try? JSONDecoder().decode([String: Date].self, from: data) {
+            ended = saved
+            lastSavedEnded = data
+        }
         guard let data = try? Data(contentsOf: url),
               let saved = try? JSONDecoder().decode([AgentSession].self, from: data)
         else { return }
         lastSaved = data
-        for var s in saved where sessions[s.id] == nil && dismissed[s.id] == nil {
+        for var s in saved where sessions[s.id] == nil && dismissed[s.id] == nil && ended[s.id] == nil {
             // Waiting hooks belonged to the old process; the terminal still has the prompt.
             s.awaitingDecision = false
             s.canReply = false
@@ -599,7 +651,9 @@ public final class SessionStore {
             sessions[s.id] = s
         }
         log.info("restored \(saved.count) sessions")
-        prune()
+        // Checked against the processes running now before anything is shown.
+        prune(probe: probe)
+        log.info("\(self.sessions.count) sessions after checking their processes")
     }
 
     // MARK: Subagent discovery
@@ -725,7 +779,10 @@ public final class SessionStore {
                 continue
             }
             guard let cwd = state.cwd else { continue }
-            let inFolder = processes.filter { $0.cwd == cwd }
+            // Claude Code names the conversation each process runs; one running another
+            // conversation in the same folder says nothing about this one.
+            let owner = processes.first { $0.sessionId == state.sessionId }
+            let inFolder = owner.map { [$0] } ?? processes.filter { $0.cwd == cwd && $0.sessionId == nil }
             let live = !inFolder.isEmpty
             let lastAt = state.lastAt ?? .distantPast
             guard live || now.timeIntervalSince(lastAt) < Self.orphanWindow else { continue }
@@ -743,7 +800,7 @@ public final class SessionStore {
             }
             // The process is the session's only when it's the one Claude in that folder no other
             // session has claimed.
-            let free = inFolder.filter { !claimedPids.contains($0.pid) }
+            let free = owner.map { [$0] } ?? inFolder.filter { !claimedPids.contains($0.pid) }
             if free.count == 1 {
                 s.pid = free[0].pid
                 s.tty = free[0].tty

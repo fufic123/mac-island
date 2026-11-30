@@ -84,6 +84,9 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     public var desktopSessionId: String?
     public var tty: String?
     public var pid: Int32?
+    /// The background job (`claude --bg`) this session runs as; it has no terminal of its own,
+    /// so it opens with `claude attach`.
+    public var jobId: String?
     public var status: SessionStatus = .idle
     /// Human-readable current action, e.g. "Editing App.swift".
     public var activity: String?
@@ -141,6 +144,12 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Found from its transcript rather than hook events; its status is read from the transcript
     /// until a hook event arrives.
     public var discovered = false
+
+    public init(id: String, startedAt: Date, lastEventAt: Date) {
+        self.id = id
+        self.startedAt = startedAt
+        self.lastEventAt = lastEventAt
+    }
 
     /// Claude finished a turn the user hasn't looked at yet.
     public var isUnseen: Bool {

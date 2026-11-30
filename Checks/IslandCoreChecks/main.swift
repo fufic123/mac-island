@@ -585,6 +585,87 @@ func runJobChecks() {
           "a nested subagent hangs off its parent and leaves the top-level launch alone")
 }
 
+/// Sessions with no conversation left to go back to leave the list; idle but live ones stay.
+@MainActor
+func runLivenessChecks() {
+    let now = Date.now
+    func session(_ id: String, pid: Int32?, status: SessionStatus = .idle, lastEvent: TimeInterval = -60,
+                 discovered: Bool = false) -> AgentSession {
+        var s = AgentSession(id: id, startedAt: now.addingTimeInterval(-3600), lastEventAt: now.addingTimeInterval(lastEvent))
+        s.pid = pid
+        s.status = status
+        s.discovered = discovered
+        return s
+    }
+    let started = now.addingTimeInterval(-600)
+    let running = ProcessFacts(alive: true, startedAt: started)
+    let mine = ClaudeProcessRecord(pid: 10, sessionId: "a", startedAt: started, updatedAt: now)
+    check(SessionLiveness.verdict(for: session("a", pid: 10), process: running, record: mine, now: now) == .live,
+          "an idle session whose process runs it stays")
+    check(SessionLiveness.verdict(for: session("a", pid: 10), process: .gone, record: nil, now: now) != .live,
+          "a session whose process exited goes")
+    check(SessionLiveness.verdict(for: session("a", pid: 10, lastEvent: -900), process: running, record: nil, now: now) != .live,
+          "a pid taken by a process started after the last event goes")
+    let other = ClaudeProcessRecord(pid: 10, sessionId: "b", startedAt: started, updatedAt: now)
+    check(SessionLiveness.verdict(for: session("a", pid: 10), process: running, record: other, now: now) != .live,
+          "a session whose process moved on to another conversation goes")
+    check(SessionLiveness.verdict(for: session("a", pid: 10, status: .working), process: running, record: other, now: now) == .live,
+          "a working session is never dropped for a mismatched record")
+    check(SessionLiveness.verdict(for: session("a", pid: nil, lastEvent: -180), process: nil, record: nil, now: now) != .live,
+          "a quiet session without a process goes")
+    var unread = session("a", pid: nil, status: .done, lastEvent: -180)
+    unread.finishedAt = now.addingTimeInterval(-180)
+    check(SessionLiveness.verdict(for: unread, process: nil, record: nil, now: now) == .live,
+          "an unread finish without a process stays a while")
+
+    // Claude Code's record of a process.
+    let record = ClaudeSessionRegistry.decode(Data(#"{"pid":33668,"sessionId":"s-bg","kind":"bg","jobId":"6f7d709c","startedAt":1796049706335,"updatedAt":1796049706349}"#.utf8), pid: 33668)
+    check(record?.sessionId == "s-bg" && record?.jobId == "6f7d709c" && record?.isBackgroundJob == true,
+          "a background job's process record names its job")
+    check(ClaudeSessionRegistry.decode(Data(#"{"pid":1,"sessionId":"x"}"#.utf8), pid: 2) == nil, "a record for another pid is ignored")
+
+    // prune: validates restored sessions against the processes running now.
+    let store = SessionStore()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("live-\(UUID().uuidString)")
+    let file = dir.appendingPathComponent("sessions.json")
+    let saved = [session("live", pid: 10), session("gone", pid: 11), session("moved", pid: 12),
+                 session("pidless", pid: nil, lastEvent: -600, discovered: true), session("job", pid: nil, lastEvent: -600)]
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try! JSONEncoder().encode(saved).write(to: file)
+    let probe = ProcessProbe(
+        facts: { [10, 12, 13].contains($0) ? ProcessFacts(alive: true, startedAt: started) : .gone },
+        records: { [ClaudeProcessRecord(pid: 10, sessionId: "live", startedAt: started, updatedAt: now),
+                    ClaudeProcessRecord(pid: 12, sessionId: "new-chat", startedAt: started, updatedAt: now),
+                    ClaudeProcessRecord(pid: 13, sessionId: "job", kind: "bg", jobId: "6f7d709c", startedAt: started, updatedAt: now)] })
+    store.restore(from: file, probe: probe)
+    store.prune(now: now, probe: probe)
+    check(store.sessions["live"] != nil, "an idle session with its live process stays after a restart")
+    check(store.sessions["gone"] == nil && store.sessions["moved"] == nil && store.sessions["pidless"] == nil,
+          "closed sessions don't survive a restart")
+    check(store.sessions["job"]?.pid == 13 && store.sessions["job"]?.jobId == "6f7d709c",
+          "a background job's session gets its process and job from Claude Code's record")
+    check(store.dropIfUnreachable(sessionId: "live", now: now, probe: probe) == false && store.sessions["live"] != nil,
+          "a click that finds no window keeps a session whose Claude still runs")
+
+    // Discovery: a finished transcript in a folder where Claude runs another conversation is history.
+    let done = TranscriptState(sessionId: "closed", path: "/x", modified: now, cwd: "/home", phase: .done)
+    let busy = ClaudeProcess(pid: 20, cwd: "/home", tty: "ttys000", sessionId: "someone-else")
+    store.applyDiscovery([done], processes: [busy], now: now)
+    check(store.sessions["closed"] == nil, "another conversation's process doesn't bring back a closed one")
+    let owned = ClaudeProcess(pid: 21, cwd: "/elsewhere", tty: "ttys001", sessionId: "closed")
+    store.applyDiscovery([done], processes: [owned], now: now)
+    check(store.sessions["closed"]?.pid == 21, "the process Claude Code says runs a conversation is its own")
+
+    // Ended sessions stay ended across a restart.
+    store.apply(envelope(["session_id": "closed", "hook_event_name": "SessionEnd"]))
+    store.save(to: file)
+    let restarted = SessionStore()
+    restarted.restore(from: file, probe: probe)
+    restarted.applyDiscovery([done], processes: [owned], now: now)
+    check(restarted.sessions["closed"] == nil, "a session that ended before a restart isn't rediscovered")
+}
+
+runLivenessChecks()
 runJobChecks()
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
