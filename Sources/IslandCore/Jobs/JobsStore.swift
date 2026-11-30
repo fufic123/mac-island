@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+import os
+
+private let log = Logger(subsystem: "com.fufic123.macisland", category: "jobs")
 
 /// Claude work beyond the Code sessions: background agent jobs (shown in the tree), scheduled
 /// tasks from Claude Desktop, Cowork and Claude Code with their runs (the recurring ones are
@@ -78,7 +81,12 @@ public final class JobsStore {
         let tasks = snapshot.tasks.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         if tasks != self.tasks { self.tasks = tasks }
         if snapshot.sessions != desktop { desktop = snapshot.sessions }
-        if snapshot.chats != chats { chats = snapshot.chats }
+        if snapshot.chats != chats {
+            if snapshot.chats.count != chats.count {
+                log.info("desktop chats: \(snapshot.chats.count, privacy: .public)")
+            }
+            chats = snapshot.chats
+        }
         var seen = seenAt
         let items = items(at: now)
         seenActive.formIntersection(items.map(\.key))
