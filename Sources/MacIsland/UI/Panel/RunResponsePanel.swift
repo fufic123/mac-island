@@ -116,10 +116,15 @@ struct RunResponsePanel: View {
                         .padding(.bottom, 12)
 
                     if let response = model.response(for: run) {
+                        // A long response opens on its first lines, the rest under "Show more".
+                        let key = "response:\(run.id)"
+                        let long = Disclosure.isLong(response)
+                        let open = model.expandedLists.contains(key)
                         Text(Self.markdown(response))
                             .font(.system(size: 14))
                             .lineSpacing(3)
                             .foregroundStyle(Crystal.body)
+                            .lineLimit(long && !open ? Disclosure.previewLines : nil)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .textCursor()
@@ -128,6 +133,14 @@ struct RunResponsePanel: View {
                             .environment(\.openURL, OpenURLAction { url in
                                 ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
                             })
+                        if long {
+                            ShowMoreRow(model: model, id: "more:" + key, isOpen: open) {
+                                model.engageAutoOpenedRun()
+                                model.toggleList(key)
+                            }
+                            .padding(.horizontal, -Disclosure.horizontalPadding)
+                            .padding(.top, 4)
+                        }
                     } else {
                         Text(status == .running ? "Claude is still working on this run."
                              : status == .needsYou ? "Claude is waiting for you on this run."

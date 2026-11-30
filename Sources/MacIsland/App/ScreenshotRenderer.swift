@@ -156,6 +156,12 @@ enum ScreenshotRenderer {
         upcomingModel.page = .jobs
         upcomingModel.showsUpcoming = true
         shots.append(Shot(name: "feature-jobs-upcoming", model: upcomingModel))
+        // Upcoming unfolded and shown in full ("Show more").
+        let moreModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        moreModel.page = .jobs
+        moreModel.showsUpcoming = true
+        moreModel.expandedLists = ["jobs.upcoming"]
+        shots.append(Shot(name: "feature-jobs-more", model: moreModel))
         // A day picked in the week strip: one gone by, one ahead.
         for (name, offset) in [("feature-jobs-day", -1), ("feature-jobs-day-ahead", 1)] {
             let dayModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())

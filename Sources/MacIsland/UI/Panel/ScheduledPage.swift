@@ -26,7 +26,7 @@ struct ScheduledPage: View {
         let paused = tasks.filter { !$0.enabled }
         let prefs = model.prefs
         // One line per job, its latest run already read.
-        let recent = JobsStore.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: prefs.recentRunsCount)
+        let recent = JobsStore.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: .max)
         let picked = model.selectedJobsDay
         VStack(alignment: .leading, spacing: 0) {
             WeekStrip(tasks: tasks, runs: runs, now: now, selected: picked, picked: picked,
@@ -59,26 +59,29 @@ struct ScheduledPage: View {
         Group {
             if !waiting.isEmpty {
                 section("Action required", color: Crystal.amberText)
-                ForEach(waiting) { runRow($0) }
+                ShowMoreList(model: model, key: "jobs.waiting", items: waiting) { runRow($0) }
             }
             if !unread.isEmpty {
                 section("Unread", color: Crystal.amethystText)
-                ForEach(unread) { unreadRow($0) }
+                ShowMoreList(model: model, key: "jobs.unread", items: unread) { unreadRow($0) }
             }
             if !running.isEmpty {
                 section("Running now", color: Crystal.emerald)
-                ForEach(running) { runRow($0) }
+                ShowMoreList(model: model, key: "jobs.running", items: running) { runRow($0) }
             }
             if prefs.showUpcoming, !upcoming.isEmpty || !paused.isEmpty {
                 DisclosureSection(header: upcomingToggle(count: upcoming.count + paused.count,
                                                          next: upcoming.first?.nextRun(after: now))) {
-                    ForEach(upcoming) { taskRow($0) }
-                    ForEach(paused) { taskRow($0).opacity(0.6) }
+                    // Paused jobs last, dimmed.
+                    ShowMoreList(model: model, key: "jobs.upcoming", items: upcoming + paused) {
+                        taskRow($0).opacity($0.enabled ? 1 : 0.6)
+                    }
                 }
             }
             if prefs.showRecentRuns, !recent.isEmpty {
                 section("Recent runs", color: Crystal.secondary)
-                ForEach(recent) { pastRow($0) }
+                // As many as Settings say, the rest a click away.
+                ShowMoreList(model: model, key: "jobs.recent", items: recent, limit: prefs.recentRunsCount) { pastRow($0) }
             }
         }
     }
@@ -128,15 +131,15 @@ struct ScheduledPage: View {
         }
         if !day.runs.isEmpty {
             section("Runs", color: Crystal.secondary)
-            ForEach(day.runs) { dayRunRow($0) }
+            ShowMoreList(model: model, key: "day.runs", items: day.runs) { dayRunRow($0) }
         }
         if !day.skipped.isEmpty {
             section("Skipped", color: Crystal.secondary)
-            ForEach(day.skipped, id: \.self) { slotRow($0, skipped: true) }
+            ShowMoreList(model: model, key: "day.skipped", items: day.skipped, id: \.self) { slotRow($0, skipped: true) }
         }
         if !day.upcoming.isEmpty {
             section(Calendar.current.isDateInToday(date) ? "Still to come" : "Scheduled", color: Crystal.secondary)
-            ForEach(day.upcoming, id: \.self) { slotRow($0, skipped: false) }
+            ShowMoreList(model: model, key: "day.upcoming", items: day.upcoming, id: \.self) { slotRow($0, skipped: false) }
         }
     }
 

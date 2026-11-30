@@ -9,13 +9,12 @@ struct JobDetailPanel: View {
     let task: ScheduledTask
     let now: Date
 
-    /// How many runs to come and runs past it lists.
+    /// How many runs to come it lists; runs past show a few, the rest under "Show more".
     private static let nextCount = 3
-    private static let lastCount = 6
 
     var body: some View {
         let next = Self.nextRuns(task, after: now, count: Self.nextCount)
-        let last = Array(model.jobs.runs(of: task.id).prefix(Self.lastCount))
+        let last = model.jobs.runs(of: task.id)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -109,7 +108,9 @@ struct JobDetailPanel: View {
                     if last.isEmpty {
                         note(task.lastRunAt.map { "Last ran \(Moment.when($0, now: now))" } ?? "Never run yet")
                     } else {
-                        ForEach(last) { RunLine(model: model, run: $0, now: now, showsJob: false) }
+                        ShowMoreList(model: model, key: "job.\(task.id).runs", items: last) {
+                            RunLine(model: model, run: $0, now: now, showsJob: false)
+                        }
                     }
 
                     if let url = task.openURL {

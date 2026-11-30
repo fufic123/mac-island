@@ -106,6 +106,7 @@ final class IslandModel {
         didSet {
             if !isExpanded {
                 showsIdle = false
+                expandedLists = []
                 removingSessionId = nil
                 selectedRunId = nil
                 selectedTaskId = nil
@@ -233,6 +234,12 @@ final class IslandModel {
     }
     /// The collapsed "+N idle" row was opened.
     var showsIdle = false
+    /// Lists and texts opened past their first rows with "Show more", by key, until the island closes.
+    var expandedLists: Set<String> = []
+
+    func toggleList(_ key: String) {
+        if expandedLists.remove(key) == nil { expandedLists.insert(key) }
+    }
     /// The Jobs page's Upcoming list is open: as Settings say it starts, until folded or opened
     /// by hand; that stays until the app quits or the setting changes.
     var showsUpcoming: Bool {
