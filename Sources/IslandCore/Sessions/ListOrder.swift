@@ -51,11 +51,14 @@ public enum NoParentItem: Identifiable, Sendable {
     public static func items(sessions listed: [AgentSession], jobs store: JobsStore, now: Date) -> [NoParentItem] {
         // Background jobs' own sessions aren't listed, so their jobs come here.
         let sessions = Set(listed.map(\.id))
+        // A run or Cowork session the hooks already list as a session is that session's row.
+        let shown = Set(listed.flatMap(IslandLists.identities(of:)))
+        func listedAsSession(_ s: DesktopSession) -> Bool { IslandLists.identities(of: s).contains(where: shown.contains) }
         var items: [(rank: Int, start: Date, item: NoParentItem)] = []
         for s in store.coworkSessions(at: now) {
             let status = s.status(at: now)
             let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
-            guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent else { continue }
+            guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent, !listedAsSession(s) else { continue }
             items.append((JobsStore.rank(status), s.createdAt ?? at, .cowork(s)))
         }
         // Chats: replying, waiting for you, unread, or settled a moment ago.
@@ -67,10 +70,10 @@ public enum NoParentItem: Identifiable, Sendable {
         for run in store.scheduledRuns {
             let status = run.status(at: now)
             // A run Claude Code's hooks already show is listed as that session.
-            guard status == .needsYou || status == .running, !(run.cliSessionId.map(sessions.contains) ?? false) else { continue }
+            guard status == .needsYou || status == .running, !listedAsSession(run) else { continue }
             items.append((JobsStore.rank(status), run.createdAt ?? .distantPast, .run(run)))
         }
-        for job in store.jobs where !sessions.contains(where: job.belongs(to:)) {
+        for job in store.jobs where job.owner(among: sessions) == nil && !shown.contains("job:" + job.id) {
             let at = job.lastActivityAt
             guard job.state == .blocked || job.state == .working || now.timeIntervalSince(at) < recent else { continue }
             items.append((job.needsYou ? 0 : job.state == .working ? 1 : 2, job.createdAt ?? at, .job(job)))

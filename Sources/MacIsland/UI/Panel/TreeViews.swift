@@ -176,19 +176,16 @@ struct TreeKids: View {
     var nested = false
 
     var body: some View {
-        let ids = Set(subagents.map(\.id))
-        let roots = ListOrder.subagents(subagents).filter { $0.parentId.map { !ids.contains($0) } ?? true }
+        let tree = SubagentTree(subagents)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(roots) { agent in agentNode(agent, depth: 0) }
+            ForEach(tree.roots) { agent in agentNode(agent, depth: 0, tree: tree) }
             ForEach(jobs) { job in JobNode(job: job, now: now, actions: actions) }
         }
         .modifier(TreeIndent(nested: nested))
     }
 
-    private func children(of id: String) -> [Subagent] { ListOrder.subagents(subagents.filter { $0.parentId == id }) }
-
-    private func agentNode(_ agent: Subagent, depth: Int) -> AnyView {
-        let kids = depth < 4 ? children(of: agent.id) : []
+    private func agentNode(_ agent: Subagent, depth: Int, tree: SubagentTree) -> AnyView {
+        let kids = depth < 4 ? tree.children(of: agent.id) : []
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             TreeLine(kind: "Agent", time: Clock.format((agent.finishedAt ?? now).timeIntervalSince(agent.startedAt))) {
                 Equalizer().scaleEffect(0.7)
@@ -198,7 +195,7 @@ struct TreeKids: View {
             }
             if !kids.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(kids) { agentNode($0, depth: depth + 1) }
+                    ForEach(kids) { agentNode($0, depth: depth + 1, tree: tree) }
                 }
                 .modifier(TreeIndent(nested: true))
             }

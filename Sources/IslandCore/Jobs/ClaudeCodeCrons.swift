@@ -38,10 +38,26 @@ public final class ClaudeCodeCronReader: @unchecked Sendable {
         }
         // What the hook reported, for the projects not read above; a file read directly is fresher.
         let direct = Set(readable)
-        for (project, data) in reported.files() where !direct.contains(project) {
+        for (project, data) in reported.files() where !direct.contains(Self.canonical(project, home: home.path)) {
             result += Self.parse(data, project: project, now: now)
         }
-        return result
+        return Self.unique(result)
+    }
+
+    /// One task per cron of a project: the same file read twice keeps its first sighting, the
+    /// directly read one. (The same cron in two projects' files is two crons: each fires there.)
+    static func unique(_ tasks: [ScheduledTask]) -> [ScheduledTask] {
+        var seen = Set<String>()
+        return tasks.filter { seen.insert($0.id).inserted }
+    }
+
+    /// A project folder as one path: no trailing slash, "." or "..", and outside the folders
+    /// behind a privacy prompt symlinks resolved (looking inside those would ask for access).
+    public static func canonical(_ path: String, home: String) -> String {
+        let plain = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard !isProtected(plain, home: home) else { return plain }
+        let resolved = URL(fileURLWithPath: plain).resolvingSymlinksInPath().path
+        return isProtected(resolved, home: home) ? plain : resolved
     }
 
     /// The home folder plus every project ~/.claude.json knows, minus the folders macOS guards
@@ -56,7 +72,9 @@ public final class ClaudeCodeCronReader: @unchecked Sendable {
             paths += projects.keys.sorted()
         }
         var seen = Set<String>()
-        let list = paths.filter { $0.hasPrefix("/") && !Self.isProtected($0, home: home.path) && seen.insert($0).inserted }
+        let list = paths.filter { $0.hasPrefix("/") && !Self.isProtected($0, home: home.path) }
+            .map { Self.canonical($0, home: home.path) }
+            .filter { !Self.isProtected($0, home: home.path) && seen.insert($0).inserted }
         if let modified { projectsCache = (modified, list) }
         return list
     }
@@ -125,14 +143,16 @@ public final class ReportedCrons: @unchecked Sendable {
     @discardableResult
     public func apply(_ report: ScheduledTasksReport, now: Date = .now) -> Bool {
         guard report.project.hasPrefix("/") else { return false }
+        // One key per folder however the hook spelled it ("/p/", "/p/./x/..").
+        let project = URL(fileURLWithPath: report.project).standardizedFileURL.path
         let contents = report.contents.flatMap { Self.hasTasks($0) ? $0 : nil }
         lock.lock()
         defer { lock.unlock() }
-        guard reports[report.project]?.contents != contents else { return false }
+        guard reports[project]?.contents != contents else { return false }
         if let contents {
-            reports[report.project] = Report(contents: contents, reportedAt: now)
+            reports[project] = Report(contents: contents, reportedAt: now)
         } else {
-            reports[report.project] = nil
+            reports[project] = nil
         }
         save()
         return true

@@ -105,6 +105,16 @@ public final class JobsStore {
         }
     }
 
+    /// Reads every switched-on source on the calling thread, for the list dump.
+    public func refreshNow(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, chats: Bool, now: Date = .now) {
+        let jobs = backgroundJobs ? BackgroundJobs.read(root: jobsRoot) : []
+        let desktop = scheduled.subtracting([.cli])
+        var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
+        if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
+        if chats { snapshot.chats = chatReader.read() }
+        load(jobs: jobs, snapshot: snapshot, now: now)
+    }
+
     /// Replaces everything at once; also how checks and demo screenshots fill the store.
     public func load(jobs: [BackgroundJob], snapshot: DesktopSnapshot, now: Date = .now) {
         var dismissed = self.dismissed
@@ -117,8 +127,10 @@ public final class JobsStore {
             dismissed[key] = nil
             return true
         }
-        let jobs = jobs.filter { shows("job:" + $0.id, activity: $0.lastActivityAt) }
-        var snapshot = snapshot
+        // Every source read once more can't list a thing twice (see IslandLists).
+        var ids = Set<String>()
+        let jobs = jobs.filter { ids.insert($0.id).inserted && shows("job:" + $0.id, activity: $0.lastActivityAt) }
+        var snapshot = snapshot.unique()
         snapshot.chats = noteChatTurns(snapshot.chats, now: now)
         snapshot.chats = snapshot.chats.filter { shows("chat:" + $0.id, activity: $0.lastTurnAt) }
         for s in snapshot.sessions where s.source == .cowork && s.scheduledTaskId == nil {
@@ -161,6 +173,13 @@ public final class JobsStore {
         public let finished: Bool
         public let finishedAt: Date
         public let needsYou: Bool
+
+        public init(key: String, finished: Bool, finishedAt: Date, needsYou: Bool) {
+            self.key = key
+            self.finished = finished
+            self.finishedAt = finishedAt
+            self.needsYou = needsYou
+        }
     }
 
     /// Runs of recurring scheduled tasks: the only things the collapsed jobs clock counts.
@@ -363,26 +382,7 @@ public final class JobsStore {
     /// One day of the week strip, opened: the jobs' runs that started that day, slots their
     /// schedule skipped, and the runs still to come that day (none once it's over).
     public func day(_ date: Date, now: Date, calendar: Calendar = .current) -> JobsDay {
-        let start = calendar.startOfDay(for: date)
-        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return JobsDay() }
-        let tasks = recurringTasks
-        var day = JobsDay()
-        day.runs = recurringRuns.filter { run in
-            guard let at = run.createdAt else { return false }
-            return at >= start && at < end
-        }
-        .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        day.skipped = tasks.flatMap { task in
-            task.skips.filter { $0 >= start && $0 < end }.map { JobsDay.Slot(taskId: task.id, at: $0) }
-        }
-        .sorted { $0.at < $1.at }
-        day.upcoming = tasks.flatMap { task in
-            task.runs(after: max(now, start), until: end, calendar: calendar)
-                .filter { $0 < end }
-                .map { JobsDay.Slot(taskId: task.id, at: $0) }
-        }
-        .sorted { $0.at < $1.at }
-        return day
+        JobsDay(tasks: recurringTasks, runs: recurringRuns, date: date, now: now, calendar: calendar)
     }
 
     public func runs(of taskId: String) -> [DesktopSession] {
@@ -395,6 +395,12 @@ public final class JobsStore {
 
     public func jobs(of sessionId: String) -> [BackgroundJob] {
         jobs.filter { $0.belongs(to: sessionId) }
+    }
+
+    /// The jobs hanging off this session among the listed ones. A job names two sessions (the one
+    /// it came from and the one it resumes); with both listed it hangs off the first only.
+    public func jobs(of sessionId: String, listed: Set<String>) -> [BackgroundJob] {
+        jobs.filter { $0.owner(among: listed) == sessionId }
     }
 
     public func needsYou(at now: Date = .now) -> Bool {
@@ -534,5 +540,49 @@ public struct JobsDay: Sendable, Equatable {
 
     public init() {}
 
+    /// The day `date` falls on: `runs` that started then, the `tasks`' skipped slots, and their
+    /// runs still to come that day (none once it's over).
+    public init(tasks: [ScheduledTask], runs: [DesktopSession], date: Date, now: Date, calendar: Calendar = .current) {
+        let start = calendar.startOfDay(for: date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return }
+        self.runs = runs.filter { run in
+            guard let at = run.createdAt else { return false }
+            return at >= start && at < end
+        }
+        .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        skipped = tasks.flatMap { task in
+            task.skips.filter { $0 >= start && $0 < end }.map { Slot(taskId: task.id, at: $0) }
+        }
+        .sorted { $0.at < $1.at }
+        upcoming = tasks.flatMap { task in
+            task.runs(after: max(now, start), until: end, calendar: calendar)
+                .filter { $0 < end }
+                .map { Slot(taskId: task.id, at: $0) }
+        }
+        .sorted { $0.at < $1.at }
+    }
+
     public var isEmpty: Bool { runs.isEmpty && skipped.isEmpty && upcoming.isEmpty }
+}
+
+/// When a job's report opens the island by itself, and which one.
+public enum ReportOpening {
+    /// Of the runs that reported in one load (oldest first), the newest opens.
+    public static func runToOpen(_ reported: [JobsStore.Item]) -> String? {
+        reported.last.map { String($0.key.dropFirst("run:".count)) }
+    }
+
+    /// A report opens by itself only when the setting allows and nothing more urgent is on show:
+    /// the island isn't open, no one waits for the person (a session's question or permission, a
+    /// decision held for the island, an amber peek) and no first-run screen is up.
+    public static func canOpen(enabled: Bool, islandOpen: Bool, sessionNeedsYou: Bool, pendingDecisions: Bool,
+                               urgentPeek: Bool, onboardingShowing: Bool) -> Bool {
+        enabled && !islandOpen && !sessionNeedsYou && !pendingDecisions && !urgentPeek && !onboardingShowing
+    }
+
+    /// Opening the collapsed island goes straight to an unread report only when the clock is
+    /// lit for one and no one waits for the person.
+    public static func opensResponse(light: JobsLight?, sessionNeedsYou: Bool, pendingDecisions: Bool, onboardingShowing: Bool) -> Bool {
+        light == .unread && !sessionNeedsYou && !pendingDecisions && !onboardingShowing
+    }
 }

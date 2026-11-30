@@ -193,6 +193,27 @@ public struct DesktopSnapshot: Sendable, Equatable {
         self.sessions = sessions
         self.chats = chats
     }
+
+    /// One record per task, session and chat: the same one found twice (under two accounts or
+    /// orgs, or in two caches) keeps its freshest copy, or a task its first.
+    public func unique() -> DesktopSnapshot {
+        var copy = self
+        var seenTasks = Set<String>()
+        copy.tasks = tasks.filter { seenTasks.insert($0.source.rawValue + ":" + $0.id).inserted }
+        var freshest: [String: DesktopSession] = [:]
+        for s in sessions {
+            let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
+            if let kept = freshest[s.id], (kept.lastActivityAt ?? kept.createdAt ?? .distantPast) >= at { continue }
+            freshest[s.id] = s
+        }
+        var placed = Set<String>()
+        copy.sessions = sessions.compactMap { s in placed.insert(s.id).inserted ? freshest[s.id] : nil }
+        var freshestChat: [String: DesktopChat] = [:]
+        for c in chats where (freshestChat[c.id]?.lastActivityAt).map({ $0 < c.lastActivityAt }) ?? true { freshestChat[c.id] = c }
+        var placedChats = Set<String>()
+        copy.chats = chats.compactMap { c in placedChats.insert(c.id).inserted ? freshestChat[c.id] : nil }
+        return copy
+    }
 }
 
 /// Reads Claude Desktop's Cowork sessions, scheduled tasks and their runs from
@@ -249,7 +270,7 @@ public final class DesktopActivityReader: @unchecked Sendable {
                 }
             }
         }
-        return snapshot
+        return snapshot.unique()
     }
 
     private static func nonEmpty(_ value: Any?) -> String? {

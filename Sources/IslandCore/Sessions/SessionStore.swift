@@ -766,6 +766,11 @@ public final class SessionStore {
         }
     }
 
+    /// The same scan on the calling thread, for the list dump.
+    public func discoverSessionsNow(now: Date = .now) {
+        applyDiscovery(TranscriptScanner.recent(within: Self.discoveryWindow), processes: ClaudeProcesses.list(), now: now)
+    }
+
     /// Folds transcript states into the sessions. Separate from the scan so it can be checked.
     public func applyDiscovery(_ states: [TranscriptState], processes: [ClaudeProcess], now: Date = .now) {
         ended = ended.filter { now.timeIntervalSince($0.value) < Self.discoveryWindow * 2 }

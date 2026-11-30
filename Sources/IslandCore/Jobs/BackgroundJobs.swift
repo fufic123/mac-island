@@ -90,6 +90,11 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
     public func belongs(to sessionId: String) -> Bool {
         self.sessionId == sessionId || resumeSessionId == sessionId
     }
+
+    /// The one listed session the job hangs off: the one it came from, else the one it resumes.
+    public func owner(among listed: Set<String>) -> String? {
+        [sessionId, resumeSessionId].compactMap { $0 }.first(where: listed.contains)
+    }
 }
 
 public enum BackgroundJobs {

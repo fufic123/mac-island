@@ -159,7 +159,7 @@ struct SessionsPanel: View {
             },
             removal: RowRemoval(model: model, id: session.id) { model.store.dismiss(sessionId: session.id) },
             badge: mixed ? (session.termProgram == "claude-desktop" ? "Desktop" : "CLI") : nil,
-            jobs: scope == .all ? model.jobs.jobs(of: session.id) : [],
+            jobs: scope == .all ? model.jobs.jobs(of: session.id, listed: Set(model.store.listed.map(\.id))) : [],
             actions: TreeActions(model: model)
         )
     }

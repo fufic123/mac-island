@@ -122,21 +122,17 @@ struct WeekStrip: View {
 
     /// Past runs that day (and skipped slots as stopped), then the runs still to come.
     private func marks(on day: Date, calendar cal: Calendar) -> [Mark] {
-        guard let end = cal.date(byAdding: .day, value: 1, to: day) else { return [] }
-        var past: [(Date, Mark)] = runs.compactMap { run in
-            guard let at = run.createdAt, at >= day, at < end else { return nil }
+        let jobsDay = JobsDay(tasks: tasks, runs: runs, date: day, now: now, calendar: cal)
+        var past: [(Date, Mark)] = jobsDay.runs.map { run in
             let mark: Mark = switch run.status(at: now) {
             case .running: .running
             case .needsYou: .neededYou
             case .finished: .finished
             case .stopped: .stopped
             }
-            return (at, mark)
+            return (run.createdAt ?? day, mark)
         }
-        for task in tasks {
-            for skip in task.skips where skip >= day && skip < end { past.append((skip, .stopped)) }
-        }
-        let upcoming = tasks.flatMap { $0.runs(after: max(now, day), until: end, calendar: cal) }.sorted()
-        return past.sorted { $0.0 < $1.0 }.map(\.1) + upcoming.map { _ in .upcoming }
+        past += jobsDay.skipped.map { ($0.at, .stopped) }
+        return past.sorted { $0.0 < $1.0 }.map(\.1) + jobsDay.upcoming.map { _ in .upcoming }
     }
 }

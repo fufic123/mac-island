@@ -152,14 +152,14 @@ final class IslandController {
         NSLog("MacIsland: demo mode, showing made-up sessions and jobs")
     }
 
-    private static let sessionsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    static let sessionsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("MacIsland/sessions.json")
 
     /// Which finished jobs have been read, so the jobs badge doesn't blink again after a restart.
-    private static let jobsSeenFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("jobs-seen.json")
+    static let jobsSeenFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("jobs-seen.json")
 
     /// Claude Code crons the hook reported for projects the app can't read itself.
-    private static let reportedCronsFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("reported-crons.json")
+    static let reportedCronsFile = sessionsFile.deletingLastPathComponent().appendingPathComponent("reported-crons.json")
 
     private func startHookServer() {
         let store = store
@@ -196,6 +196,8 @@ final class IslandController {
                                    chats: prefs.trackChats)
                 store.save(to: Self.sessionsFile)
                 model.jobs.save(to: Self.jobsSeenFile)
+                // Debug builds: a fault for anything listed twice on a page.
+                IslandLists.checkUnique(sessions: store, jobs: model.jobs)
                 let limits = UsageLimits.load()
                 if limits != model.limits { model.limits = limits }
                 self?.noticeFirstSession()
@@ -304,14 +306,14 @@ final class IslandController {
     /// urgent is on show or the island is already open (the report then stays unread and the
     /// clock blinks).
     private func openReport(_ items: [JobsStore.Item]) {
-        guard model.canAutoOpenReport, let newest = items.last else { return }
+        guard model.canAutoOpenReport, let runId = ReportOpening.runToOpen(items) else { return }
         expandWork?.cancel()
         expandWork = nil
         collapseWork?.cancel()
         collapseWork = nil
         peekWork?.cancel()
         holdClosedUntilExit = false
-        model.autoOpen(runId: String(newest.key.dropFirst("run:".count)))
+        model.autoOpen(runId: runId)
         updateHover()
     }
 

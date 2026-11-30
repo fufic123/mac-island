@@ -472,7 +472,8 @@ final class IslandModel {
     /// Opening the collapsed island goes straight to an unread run's response, unless someone
     /// waits for the user (that comes first).
     var opensJobResponse: Bool {
-        jobsLight == .unread && !store.needsAttention && store.pendingDecisions.isEmpty && (onboarding == nil || onboarding == .waiting)
+        ReportOpening.opensResponse(light: jobsLight, sessionNeedsYou: store.needsAttention,
+                                    pendingDecisions: !store.pendingDecisions.isEmpty, onboardingShowing: !(onboarding == nil || onboarding == .waiting))
     }
 
     /// Opens the island on the list, as hovering does.
@@ -507,8 +508,9 @@ final class IslandModel {
     /// the user, no open island (it would swap what they're looking at, or flicker between
     /// reports), no first-run screen.
     var canAutoOpenReport: Bool {
-        prefs.openJobReports && !isExpanded && !store.needsAttention && store.pendingDecisions.isEmpty
-            && peek?.gem != .amber && (onboarding == nil || onboarding == .waiting)
+        ReportOpening.canOpen(enabled: prefs.openJobReports, islandOpen: isExpanded, sessionNeedsYou: store.needsAttention,
+                              pendingDecisions: !store.pendingDecisions.isEmpty, urgentPeek: peek?.gem == .amber,
+                              onboardingShowing: !(onboarding == nil || onboarding == .waiting))
     }
 
     /// Opens a report that just arrived on its response, without reading it.
