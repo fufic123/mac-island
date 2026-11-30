@@ -99,10 +99,10 @@ struct SessionsPanel: View {
         let quiet = all.filter(\.isQuiet).count
         let mode = model.prefs.idleMode
         if model.pages.count > 1 {
+            // Short, as before the tree: it sits in the ear beside the notch, with little room.
             let orphans = NoParentItem.items(model: model, now: now).count
-            let inside = all.reduce(0) { $0 + $1.runningSubagents + model.jobs.jobs(of: $1.id).count }
             let roots = (mode == .show ? all.count : all.count - quiet) + orphans
-            return inside > 0 ? "\(roots) roots · \(inside) inside" : (roots == 1 ? "1 active" : "\(roots) active")
+            return roots == 1 ? "1 active" : "\(roots) active"
         }
         let total = all.count, active = total - quiet
         if mode == .show || quiet == 0 { return total == 1 ? "1 session" : "\(total) sessions" }
