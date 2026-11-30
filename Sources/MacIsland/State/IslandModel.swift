@@ -137,6 +137,10 @@ final class IslandModel {
     /// Session rows in the island view's coordinate space, for hover highlighting. Not observed:
     /// rows report new frames on every animation frame, and re-rendering for that drops frames.
     @ObservationIgnored var rowFrames: [String: CGRect] = [:]
+    /// Where the pointer is a hand or text's own cursor, and the scrolling body's visible frame
+    /// (island view coordinates). Not observed, like rowFrames.
+    @ObservationIgnored var cursorRegions: [CursorRegion] = []
+    @ObservationIgnored var scrollFrame: CGRect = .zero
     /// Row under the cursor; changes only when the cursor crosses into another row.
     var hoveredSessionId: String?
     /// Natural height of the open panel's scrollable body.

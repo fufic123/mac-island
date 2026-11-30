@@ -95,6 +95,7 @@ struct RunResponsePanel: View {
                             .foregroundStyle(Crystal.body)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
+                            .textCursor()
                             // The response can echo untrusted content (web pages, files), so only
                             // web links open; file:// and app URL schemes are dropped.
                             .environment(\.openURL, OpenURLAction { url in

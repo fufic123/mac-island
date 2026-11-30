@@ -45,6 +45,7 @@ struct PermissionPanel: View {
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
+                            .textCursor()
                         if let path = session.displayPath {
                             Text(path)
                                 .font(Crystal.mono(12))

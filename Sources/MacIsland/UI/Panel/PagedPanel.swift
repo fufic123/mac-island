@@ -99,6 +99,8 @@ struct PagedPanel: View {
                 // Only the page shown sizes the island and takes the cursor.
                 .transformPreference(PanelBodyHeightKey.self) { if !isCurrent { $0 = 0 } }
                 .transformPreference(RowFramesKey.self) { if !isCurrent { $0 = [:] } }
+                .transformPreference(CursorRegionsKey.self) { if !isCurrent { $0 = [] } }
+                .transformPreference(ScrollFrameKey.self) { if !isCurrent { $0 = .zero } }
                 .allowsHitTesting(isCurrent)
             }
         }

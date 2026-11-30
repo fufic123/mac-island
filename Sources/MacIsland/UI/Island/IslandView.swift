@@ -61,6 +61,12 @@ struct IslandView: View {
         .onPreferenceChange(RowFramesKey.self) { frames in
             MainActor.assumeIsolated { model.rowFrames = frames }
         }
+        .onPreferenceChange(CursorRegionsKey.self) { regions in
+            MainActor.assumeIsolated { model.cursorRegions = regions }
+        }
+        .onPreferenceChange(ScrollFrameKey.self) { frame in
+            MainActor.assumeIsolated { model.scrollFrame = frame }
+        }
         .onPreferenceChange(PanelBodyHeightKey.self) { height in
             MainActor.assumeIsolated { model.panelBodyHeight = height }
         }

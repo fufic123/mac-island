@@ -36,6 +36,8 @@ final class IslandController {
     private var hookServer: HookServer?
     private var hoverTracker: HoverTracker?
     private var stickySpace: StickySpace?
+    /// The cursor was last set by the island (it was over it).
+    private var ownsCursor = false
 
     /// Extra slack around the collapsed island so it's easy to hit with the cursor.
     private let hoverSlop: CGFloat = 8
@@ -58,6 +60,7 @@ final class IslandController {
 
     func show() {
         let panel = IslandPanel(contentRect: .zero)
+        IslandCursor.allowInBackground()
         let store = store
         let hosting = IslandHostingView(rootView: IslandView(
             model: model,
@@ -286,6 +289,7 @@ final class IslandController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.updateClickThrough(NSEvent.mouseLocation)
+                    self.updateCursor(NSEvent.mouseLocation)
                     self.watchSize()
                 }
             }
@@ -500,12 +504,42 @@ final class IslandController {
     /// Writes to the model only when it changes, so mouse moves don't re-render the island.
     private func updatePointer(_ mouse: NSPoint, inside: Bool) {
         var hovered: String?
-        if inside, model.isExpanded, let panel, let hosting {
-            let inWindow = panel.convertPoint(fromScreen: mouse)
-            var point = hosting.convert(inWindow, from: nil)
-            if !hosting.isFlipped { point.y = hosting.bounds.height - point.y }
+        if inside, model.isExpanded, let point = viewPoint(mouse) {
             hovered = model.rowFrames.first { $0.value.contains(point) }?.key
         }
         if model.hoveredSessionId != hovered { model.hoveredSessionId = hovered }
+        updateCursor(mouse)
+    }
+
+    /// The mouse in the island view's coordinates (top-left origin).
+    private func viewPoint(_ mouse: NSPoint) -> CGPoint? {
+        guard let panel, let hosting else { return nil }
+        let inWindow = panel.convertPoint(fromScreen: mouse)
+        var point = hosting.convert(inWindow, from: nil)
+        if !hosting.isFlipped { point.y = hosting.bounds.height - point.y }
+        return point
+    }
+
+    /// Over the island the cursor is the arrow, a pointing hand only over what can be clicked,
+    /// an I-beam over the reply field; selectable text keeps its own. Set on every move: the
+    /// app under the island would otherwise leave its cursor (an editor's I-beam) showing.
+    /// Leaving the island hands the arrow back once.
+    private func updateCursor(_ mouse: NSPoint) {
+        guard isInIsland(mouse), let point = viewPoint(mouse) else {
+            if ownsCursor {
+                ownsCursor = false
+                NSCursor.arrow.set()
+            }
+            return
+        }
+        ownsCursor = true
+        let scroll = model.scrollFrame
+        let region = model.cursorRegions.last { $0.rect.contains(point) && (!$0.scrolls || scroll.contains(point)) }
+        switch region?.kind {
+        case .hand?: NSCursor.pointingHand.set()
+        case .iBeam?: NSCursor.iBeam.set()
+        case .text?: break
+        case nil: NSCursor.arrow.set()
+        }
     }
 }

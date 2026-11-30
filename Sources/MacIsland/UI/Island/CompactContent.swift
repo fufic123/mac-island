@@ -74,6 +74,7 @@ struct CompactContent: View {
                 }
                 .contentShape(Circle())
                 .onTapGesture { blinks ? model.openOldestUnreadJob() : model.openJobs() }
+                .pointingHand()
                 .accessibilityElement()
                 .accessibilityLabel(label(gem: gem, blinks: blinks))
                 .accessibilityAddTraits(.isButton)

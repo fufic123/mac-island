@@ -16,5 +16,14 @@ struct MeasuredScroll<Content: View>: View {
             )
         }
         .scrollIndicators(.automatic)
+        // Cursor regions inside only count where the body shows (see CursorRegion.scrolls).
+        .transformPreference(CursorRegionsKey.self) { regions in
+            for i in regions.indices { regions[i].scrolls = true }
+        }
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: ScrollFrameKey.self, value: geo.frame(in: .named(IslandModel.coordinateSpace)))
+            }
+        )
     }
 }

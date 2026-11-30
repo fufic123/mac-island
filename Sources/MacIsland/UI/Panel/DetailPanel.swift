@@ -173,6 +173,7 @@ struct DetailPanel: View {
                             .autocorrectionDisabled()
                             .modifier(NoWritingTools())
                             .focused($fieldFocused)
+                            .textCursor(editable: true)
                             .onSubmit(send)
                             .onExitCommand {
                                 fieldFocused = false

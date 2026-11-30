@@ -76,6 +76,7 @@ struct InstallJQPanel: View {
                 Text(OnboardingDefaults.jqCommand)
                     .font(Crystal.mono(13))
                     .textSelection(.enabled)
+                    .textCursor()
                 Spacer()
                 Button { onAction(.copyJQCommand) } label: {
                     Image(systemName: "doc.on.doc")
