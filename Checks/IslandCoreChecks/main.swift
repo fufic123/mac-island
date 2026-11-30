@@ -602,6 +602,55 @@ func runJobChecks() {
     check(ClaudeCodeCronReader(config: config, home: configDir).read(now: now).count == 2,
           "crons are found through the projects in ~/.claude.json")
 
+    // Projects behind a privacy prompt: the hook reports their scheduled_tasks.json, the app keeps it.
+    do {
+        let reported = try! HookEnvelope.decode(Data(contentsOf: fixtures.appendingPathComponent("cli/hook-envelope-crons.json")))
+        // The same report for a protected folder of this run's home.
+        let docs = configDir.path + "/Documents/hostinger/app"
+        let report = ScheduledTasksReport(project: docs, contents: reported.scheduledTasks?.contents)
+        check(reported.payload.hookEventName == "PostToolUse" && reported.scheduledTasks?.project == "/Users/me/Documents/hostinger/app"
+              && reported.scheduledTasks?.contents == String(data: cronData, encoding: .utf8),
+              "the hook's envelope carries a project's crons file")
+        check(envelope(["hook_event_name": "Stop"]).scheduledTasks == nil, "an older hook's envelope has no crons")
+        let odd = try? HookEnvelope.decode(JSONSerialization.data(withJSONObject: [
+            "source": "claude", "scheduled_tasks": "garbage",
+            "payload": ["hook_event_name": "Stop", "session_id": "s1"],
+        ]))
+        check(odd?.payload.hookEventName == "Stop" && odd?.scheduledTasks.map { ReportedCrons().apply($0) } == false,
+              "a malformed crons report doesn't cost the event and is ignored")
+
+        let saved = configDir.appendingPathComponent("support/reported-crons.json")
+        let store = ReportedCrons()
+        store.restore(from: saved)
+        let protectedConfig = configDir.appendingPathComponent("protected.json")
+        try! JSONSerialization.data(withJSONObject: ["projects": [project: [String: Any](), docs: [String: Any]()]])
+            .write(to: protectedConfig)
+        let reader = ClaudeCodeCronReader(config: protectedConfig, home: configDir, reported: store)
+        check(reader.read(now: now).count == 2, "a protected project's crons aren't read directly")
+        check(store.apply(report) && !store.apply(report), "a report is taken once")
+        let merged = reader.read(now: now)
+        check(merged.count == 4 && merged.filter { $0.cwd == docs }.map(\.name).sorted()
+              == ["Check CI for flaky tests", "Weekly dependency report"]
+              && Set(merged.map(\.id)).count == 4,
+              "reported crons are merged with the ones read directly")
+        store.apply(ScheduledTasksReport(project: project, contents: #"{"tasks":[]}"#))
+        check(reader.read(now: now).count == 4, "a project read directly ignores its report")
+        let relaunched = ReportedCrons()
+        relaunched.restore(from: saved)
+        check(ClaudeCodeCronReader(config: protectedConfig, home: configDir, reported: relaunched).read(now: now).count == 4,
+              "reported crons survive a restart")
+        check(store.apply(ScheduledTasksReport(project: docs, contents: #"{"tasks": []}"#)) && reader.read(now: now).count == 2,
+              "an emptied file drops the project's crons")
+        store.apply(report)
+        check(store.apply(ScheduledTasksReport(project: docs, contents: nil)) && reader.read(now: now).count == 2,
+              "a removed file drops the project's crons")
+        let afterRemoval = ReportedCrons()
+        afterRemoval.restore(from: saved)
+        check(afterRemoval.files().isEmpty, "the removal is saved too")
+        check(!store.apply(ScheduledTasksReport(project: "relative/path", contents: String(data: cronData, encoding: .utf8))),
+              "a report for a relative path is ignored")
+    }
+
     // The collapsed jobs badges count runs of recurring jobs only.
     func badgeRun(_ id: String, task: String, finished: Bool = false, needs: Bool = false) -> DesktopSession {
         var s = DesktopSession(id: "local_\(id)", source: .code)

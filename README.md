@@ -216,7 +216,7 @@ scripts/                 build, install, hooks, icon, signing, release
 
 ## How it works
 
-Claude Code hooks send each event as JSON over a Unix socket (`~/.mac-island/island.sock`) to the app. Permission prompts keep the hook waiting until you choose in the island; replies are handed back to Claude through a background Stop hook. Jobs are polled from Claude's own files on this Mac (`~/.claude`, Claude Desktop's data, and each project's `.claude/scheduled_tasks.json`, skipping folders behind a macOS privacy prompt); nothing is sent anywhere.
+Claude Code hooks send each event as JSON over a Unix socket (`~/.mac-island/island.sock`) to the app. Permission prompts keep the hook waiting until you choose in the island; replies are handed back to Claude through a background Stop hook. Jobs are polled from Claude's own files on this Mac (`~/.claude`, Claude Desktop's data, and each project's `.claude/scheduled_tasks.json`). The app doesn't look into folders behind a macOS privacy prompt (`~/Documents`, `~/Desktop`, …); for those projects the hook, which runs inside Claude Code, sends the crons file over the socket whenever it changed, and the app keeps the last copy per project. So a project there shows its crons after Claude Code's first hook event in it. Nothing is sent anywhere.
 
 ## License
 

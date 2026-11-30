@@ -3,12 +3,14 @@ import Foundation
 /// Recurring crons Claude Code saved with CronCreate's `durable: true`: each project keeps them
 /// in <project>/.claude/scheduled_tasks.json as {"tasks": [{id, cron, prompt, createdAt (ms),
 /// recurring, permanent, maxAgeMs, lastFiredAt (ms), …}]}. Session-only crons live in the
-/// session's memory and can't be seen from outside. The projects come from ~/.claude.json.
+/// session's memory and can't be seen from outside. The projects come from ~/.claude.json; those
+/// in folders behind a privacy prompt are reported by the hook instead (`ReportedCrons`).
 public final class ClaudeCodeCronReader: @unchecked Sendable {
     public static let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
 
     private let configURL: URL
     private let home: URL
+    public let reported: ReportedCrons
     private let lock = NSLock()
     private var projectsCache: (Date, [String])?
 
@@ -17,18 +19,26 @@ public final class ClaudeCodeCronReader: @unchecked Sendable {
     static let defaultMaxAge: TimeInterval = 7 * 24 * 3600
     static let maxAgeCap: TimeInterval = 30 * 24 * 3600
 
-    public init(config: URL = config, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(config: URL = config, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                reported: ReportedCrons = ReportedCrons()) {
         configURL = config
         self.home = home
+        self.reported = reported
     }
 
     public func read(now: Date = .now) -> [ScheduledTask] {
         lock.lock()
         defer { lock.unlock() }
         var result: [ScheduledTask] = []
-        for project in projects() {
+        let readable = projects()
+        for project in readable {
             let file = URL(fileURLWithPath: project).appendingPathComponent(".claude/scheduled_tasks.json")
             guard let data = FileManager.default.contents(atPath: file.path) else { continue }
+            result += Self.parse(data, project: project, now: now)
+        }
+        // What the hook reported, for the projects not read above; a file read directly is fresher.
+        let direct = Set(readable)
+        for (project, data) in reported.files() where !direct.contains(project) {
             result += Self.parse(data, project: project, now: now)
         }
         return result
@@ -81,5 +91,69 @@ public final class ClaudeCodeCronReader: @unchecked Sendable {
             task.cwd = project
             return task
         }
+    }
+}
+
+/// Each project's scheduled_tasks.json as the hook last reported it. The app can't look into
+/// folders like ~/Documents without a privacy prompt, but the hook runs inside Claude Code, which
+/// can, and sends the file whenever it changed. Kept per project and saved, so the crons are there
+/// after a restart, before Claude Code next does anything in that project.
+public final class ReportedCrons: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reports: [String: Report] = [:]
+    private var url: URL?
+
+    private struct Report: Codable {
+        var contents: String
+        var reportedAt: Date
+    }
+
+    public init() {}
+
+    /// Loads what was saved and keeps saving there.
+    public func restore(from url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.url = url
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode([String: Report].self, from: data) else { return }
+        reports = saved
+    }
+
+    /// Takes in a report; a file that's gone, empty or holds no tasks drops the project. Returns
+    /// whether anything changed.
+    @discardableResult
+    public func apply(_ report: ScheduledTasksReport, now: Date = .now) -> Bool {
+        guard report.project.hasPrefix("/") else { return false }
+        let contents = report.contents.flatMap { Self.hasTasks($0) ? $0 : nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard reports[report.project]?.contents != contents else { return false }
+        if let contents {
+            reports[report.project] = Report(contents: contents, reportedAt: now)
+        } else {
+            reports[report.project] = nil
+        }
+        save()
+        return true
+    }
+
+    /// The reported files' contents by project.
+    public func files() -> [(project: String, data: Data)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return reports.keys.sorted().map { ($0, Data(reports[$0]!.contents.utf8)) }
+    }
+
+    private static func hasTasks(_ contents: String) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(contents.utf8)) as? [String: Any],
+              let tasks = json["tasks"] as? [Any] else { return false }
+        return !tasks.isEmpty
+    }
+
+    private func save() {
+        guard let url, let data = try? JSONEncoder().encode(reports) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 }
