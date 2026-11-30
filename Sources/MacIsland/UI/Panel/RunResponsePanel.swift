@@ -2,7 +2,8 @@ import SwiftUI
 import IslandCore
 
 /// One run of a recurring job up close: what Claude said at the end of it, with the job's name,
-/// source and when it ran. Opened from the collapsed island while the response is unread.
+/// source and when it ran. Opened from the collapsed island while the response is unread, or
+/// from the run's row on the Jobs page (Unread, Recent runs).
 struct RunResponsePanel: View {
     let model: IslandModel
     let run: DesktopSession

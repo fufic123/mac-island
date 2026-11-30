@@ -126,7 +126,8 @@ struct ScheduledPage: View {
         }
     }
 
-    /// A finished run not opened yet: its result and when, bright until it's read.
+    /// A finished run not opened yet: its result and when, bright until it's read. Tapping it
+    /// opens its response, which reads it.
     private func unreadRow(_ run: DesktopSession) -> some View {
         let status = run.status(at: now)
         let task = model.jobs.task(run.scheduledTaskId)
@@ -141,7 +142,7 @@ struct ScheduledPage: View {
             time: ScheduleFormat.duration(run, now: now),
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.jobs.markSeen(id); if let url = run.openURL { model.openURL?(url) } }
+            onTap: { model.selectedRunId = run.id }
         ) {
             if status == .finished {
                 Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
@@ -186,6 +187,7 @@ struct ScheduledPage: View {
         return base + Text(", ") + Text(ScheduleFormat.result(status)).foregroundColor(ScheduleFormat.color(status))
     }
 
+    /// A run already read; tapping it opens its response again.
     private func pastRow(_ run: DesktopSession) -> some View {
         let status = run.status(at: now)
         let at = run.createdAt ?? now
@@ -208,7 +210,7 @@ struct ScheduledPage: View {
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { model.jobs.markSeen("run:\(run.id)"); if let url = run.openURL { model.openURL?(url) } }
+        .onTapGesture { model.selectedRunId = run.id }
         .pointingHand()
         .reportsRowFrame(id)
     }

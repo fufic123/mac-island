@@ -6,12 +6,16 @@ final class SwipeState {
     enum Axis { case horizontal, vertical }
     /// The swipe turns pages; false when it can't (one page, or not on the list).
     var turnsPages = false
+    /// A run's response is open: the swipe never turns the pages under it, and a swipe to the
+    /// right goes back to the Jobs page.
+    var closesRun = false
     var dx: CGFloat = 0
     var dy: CGFloat = 0
     var axis: Axis?
 
     func reset() {
         turnsPages = false
+        closesRun = false
         dx = 0
         dy = 0
         axis = nil
@@ -20,7 +24,8 @@ final class SwipeState {
 
 /// A two-finger horizontal swipe anywhere on the open list turns the pages. Rows never move
 /// with it: removing a session is the ✕ on its hovered row or its context menu, so the two
-/// gestures can't fight over the same scroll. A mostly vertical swipe scrolls the list.
+/// gestures can't fight over the same scroll. A mostly vertical swipe scrolls the list. Over a
+/// run's response the pages underneath stay put; a swipe to the right goes back to the Jobs page.
 /// Scroll events reach the panel even though its app is never active, so a local monitor sees them.
 extension IslandController {
     func startSwipeTracking() {
@@ -45,13 +50,15 @@ extension IslandController {
         let swipe = swipeState
         if phase == .began {
             swipe.reset()
-            let onList = model.isExpanded && model.selectedSessionId == nil && model.store.pendingDecisions.isEmpty
+            let onList = model.isExpanded && model.selectedSessionId == nil && model.selectedRunId == nil
+                && model.store.pendingDecisions.isEmpty
             swipe.turnsPages = onList && model.pages.count > 1
+            swipe.closesRun = model.isExpanded && model.selectedRunId != nil && model.store.pendingDecisions.isEmpty
             return false
         }
         // Momentum after a horizontal swipe would scroll the list; swallow it.
         if momentum != [] { return swipe.axis == .horizontal }
-        guard swipe.turnsPages else { return false }
+        guard swipe.turnsPages || swipe.closesRun else { return false }
 
         if phase == .changed {
             swipe.dx += dx
@@ -61,13 +68,17 @@ extension IslandController {
                 swipe.axis = abs(swipe.dx) > abs(swipe.dy) * 1.5 ? .horizontal : .vertical
             }
             guard swipe.axis == .horizontal else { return false }
-            dragPages(swipe.dx)
+            if swipe.turnsPages { dragPages(swipe.dx) }
             return true
         }
         if phase == .ended || phase == .cancelled {
-            defer { swipe.turnsPages = false }
+            defer { swipe.turnsPages = false; swipe.closesRun = false }
             guard swipe.axis == .horizontal else { return false }
-            finishPageSwipe(swipe.dx)
+            if swipe.turnsPages {
+                finishPageSwipe(swipe.dx)
+            } else if swipe.dx >= Self.swipeThreshold {
+                model.closeRun()
+            }
             return true
         }
         return false
@@ -84,9 +95,12 @@ extension IslandController {
         model.pageDrag = pastEnd ? dx * 0.25 : dx
     }
 
+    /// How far the fingers go before a swipe counts.
+    private static var swipeThreshold: CGFloat { min(60, PagedPanel.pageWidth / 3) }
+
     /// Past 60 pt turns the page; a shorter swipe springs back.
     private func finishPageSwipe(_ dx: CGFloat) {
-        let threshold = min(60, PagedPanel.pageWidth / 3)
+        let threshold = Self.swipeThreshold
         model.isPageDragging = false
         if dx <= -threshold { model.turnPage(by: 1) } else if dx >= threshold { model.turnPage(by: -1) }
         model.pageDrag = 0
