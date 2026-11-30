@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import IslandCore
 
 /// A live island filled with made-up work, to try the UI by hand: `MacIsland --demo` (or
@@ -7,7 +8,8 @@ import IslandCore
 ///
 /// Every `cycle` seconds a run of a recurring job starts, now and then waits for you, and then
 /// finishes unread, so the collapsed island's clock and unread badge go through their states
-/// again and again.
+/// again and again. One run waits for you from the start until you open it, so the Jobs page
+/// shows a run in each of its top sections (waiting, unread, running) right away.
 @MainActor
 final class DemoMode {
     static let isOn: Bool = CommandLine.arguments.contains("--demo")
@@ -45,7 +47,13 @@ final class DemoMode {
         for _ in 0..<2 { runs.insert(newRun(at: now.addingTimeInterval(-120)), at: 0) }
         load(now: now)
         for i in runs.indices { Self.finish(&runs[i], at: now.addingTimeInterval(-30 - Double(i) * 20)) }
+        // One run has waited for you for a minute; it carries on once you open it.
+        var waiting = newRun(at: now.addingTimeInterval(-90))
+        waiting.needsInput = true
+        waiting.lastActivityAt = now.addingTimeInterval(-60)
+        runs.insert(waiting, at: 0)
         load(now: now)
+        watchOpened()
     }
 
     func start() {
@@ -58,14 +66,41 @@ final class DemoMode {
     private func startRun() {
         let run = newRun(at: .now)
         runs.insert(run, at: 0)
-        if runs.count > Self.keptRuns { runs.removeLast(runs.count - Self.keptRuns) }
+        // Drop the oldest runs, but never one still waiting for you.
+        while runs.count > Self.keptRuns, let i = runs.lastIndex(where: { !$0.needsInput }) { runs.remove(at: i) }
         load()
         var finishAfter = Self.runLength
         if started % 3 == 0 {
-            after(Self.runLength) { $0.needsInput = true }
+            after(Self.runLength, run.id) { $0.needsInput = true; $0.lastActivityAt = .now }
             finishAfter = Self.runLength * 2
         }
-        after(finishAfter) { Self.finish(&$0, at: .now) }
+        after(finishAfter, run.id) { Self.finish(&$0, at: .now) }
+    }
+
+    /// A run waiting for you carries on when you open it, and finishes a little later.
+    private func watchOpened() {
+        withObservationTracking { _ = jobs.seenAt } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.answerOpened()
+                    self?.watchOpened()
+                }
+            }
+        }
+    }
+
+    private func answerOpened() {
+        let opened = runs.filter { run in
+            run.needsInput && jobs.seenAt["run:" + run.id].map { $0 >= (run.lastActivityAt ?? .distantPast) } ?? false
+        }
+        guard !opened.isEmpty else { return }
+        for run in opened {
+            guard let i = runs.firstIndex(where: { $0.id == run.id }) else { continue }
+            runs[i].needsInput = false
+            runs[i].lastActivityAt = .now
+            after(Self.runLength, run.id) { Self.finish(&$0, at: .now) }
+        }
+        load()
     }
 
     private func newRun(at date: Date) -> DesktopSession {
@@ -89,9 +124,8 @@ final class DemoMode {
         run.lastActivityAt = date
     }
 
-    /// Changes the run that's newest now, `delay` seconds from now.
-    private func after(_ delay: TimeInterval, _ change: @escaping @MainActor (inout DesktopSession) -> Void) {
-        guard let id = runs.first?.id else { return }
+    /// Changes run `id`, `delay` seconds from now.
+    private func after(_ delay: TimeInterval, _ id: String, _ change: @escaping @MainActor (inout DesktopSession) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let i = self.runs.firstIndex(where: { $0.id == id }) else { return }
