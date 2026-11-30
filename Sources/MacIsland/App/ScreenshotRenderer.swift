@@ -134,6 +134,8 @@ enum ScreenshotRenderer {
         // the Cowork page, the Jobs page.
         let tree = DemoData.treeStore()
         shots.append(Shot(name: "feature-tree", model: expanded(tree, jobs: DemoData.demoJobs())))
+        // Claude Desktop chats and a background job without a listed session, under "No parent".
+        shots.append(Shot(name: "feature-chats", model: expanded(DemoData.demoStore(), jobs: DemoData.chatJobs())))
         let coworkModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         coworkModel.page = .cowork
         shots.append(Shot(name: "feature-pages", model: coworkModel))

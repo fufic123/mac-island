@@ -68,6 +68,36 @@ enum DemoData {
         return store
     }
 
+    /// Claude Desktop chats (replying, waiting, read) and a background job whose own session
+    /// isn't listed, all under the All page's "No parent".
+    static func chatJobs() -> JobsStore {
+        func ms(_ ago: TimeInterval) -> Date { now.addingTimeInterval(-ago) }
+        var replying = DesktopChat(id: "00000000-0000-4000-8000-0000000000c1")
+        replying.title = "Trip to Lisbon: 4-day plan"
+        replying.isLive = true
+        replying.liveSince = ms(14)
+        replying.updatedAt = ms(14)
+        var waiting = DesktopChat(id: "00000000-0000-4000-8000-0000000000c2")
+        waiting.title = "Pick a name for the bakery"
+        waiting.needsInput = true
+        waiting.settledAt = ms(240)
+        waiting.updatedAt = ms(240)
+        var read = DesktopChat(id: "00000000-0000-4000-8000-0000000000c3")
+        read.title = "Explain Swift actors"
+        read.settledAt = ms(900)
+        read.readAt = ms(850)
+        read.updatedAt = ms(900)
+        var nightly = BackgroundJob(id: "d4e5f6a7")
+        nightly.name = "flaky-test-hunt"
+        nightly.detail = "rerunning the UI suite"
+        nightly.sessionId = "job-flaky"
+        nightly.createdAt = ms(600)
+        nightly.updatedAt = ms(8)
+        let store = emptyJobsStore()
+        store.load(jobs: [nightly], snapshot: DesktopSnapshot(chats: [replying, waiting, read]))
+        return store
+    }
+
     /// Background agent jobs, and the scheduled tasks with their runs and Cowork sessions.
     static func jobsSnapshot() -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot) {
         func ms(_ ago: TimeInterval) -> Date { now.addingTimeInterval(-ago) }
