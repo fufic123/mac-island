@@ -240,6 +240,31 @@ public final class JobsStore {
         return result
     }
 
+    /// One day of the week strip, opened: the jobs' runs that started that day, slots their
+    /// schedule skipped, and the runs still to come that day (none once it's over).
+    public func day(_ date: Date, now: Date, calendar: Calendar = .current) -> JobsDay {
+        let start = calendar.startOfDay(for: date)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return JobsDay() }
+        let tasks = recurringTasks
+        var day = JobsDay()
+        day.runs = recurringRuns.filter { run in
+            guard let at = run.createdAt else { return false }
+            return at >= start && at < end
+        }
+        .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        day.skipped = tasks.flatMap { task in
+            task.skips.filter { $0 >= start && $0 < end }.map { JobsDay.Slot(taskId: task.id, at: $0) }
+        }
+        .sorted { $0.at < $1.at }
+        day.upcoming = tasks.flatMap { task in
+            task.runs(after: max(now, start), until: end, calendar: calendar)
+                .filter { $0 < end }
+                .map { JobsDay.Slot(taskId: task.id, at: $0) }
+        }
+        .sorted { $0.at < $1.at }
+        return day
+    }
+
     public func runs(of taskId: String) -> [DesktopSession] {
         scheduledRuns.filter { $0.scheduledTaskId == taskId }
     }
@@ -282,4 +307,27 @@ public enum JobsLight: Sendable, Equatable {
         guard count > 0 else { return nil }
         if needsYou { self = .needsYou } else if unread > 0 { self = .unread } else if running { self = .running } else { self = .idle }
     }
+}
+
+/// What happened and what's due on one day, for the Jobs page's day view.
+public struct JobsDay: Sendable, Equatable {
+    /// A job's slot at a time: skipped, or still to come.
+    public struct Slot: Sendable, Equatable, Hashable {
+        public let taskId: String
+        public let at: Date
+        public init(taskId: String, at: Date) {
+            self.taskId = taskId
+            self.at = at
+        }
+    }
+
+    /// Runs that started that day, earliest first.
+    public var runs: [DesktopSession] = []
+    public var skipped: [Slot] = []
+    /// Runs still to come that day, earliest first.
+    public var upcoming: [Slot] = []
+
+    public init() {}
+
+    public var isEmpty: Bool { runs.isEmpty && skipped.isEmpty && upcoming.isEmpty }
 }

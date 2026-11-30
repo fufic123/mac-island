@@ -27,10 +27,36 @@ struct ScheduledPage: View {
         let prefs = model.prefs
         // One line per job, its latest run already read.
         let recent = JobsStore.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: prefs.recentRunsCount)
+        let picked = model.selectedJobsDay
         VStack(alignment: .leading, spacing: 0) {
-            WeekStrip(tasks: tasks, runs: runs, now: now)
+            WeekStrip(tasks: tasks, runs: runs, now: now, selected: picked, picked: picked,
+                      hoveredId: model.hoveredSessionId, onPick: pick)
                 .padding(.horizontal, 4)
                 .padding(.top, 4)
+            if let picked {
+                dayView(picked)
+            } else {
+                lists(waiting: waiting, unread: unread, running: running, upcoming: upcoming, paused: paused, recent: recent)
+            }
+        }
+    }
+
+    /// A day clicked in the strip opens on its own; clicking it again, or Today, goes back to the lists.
+    private func pick(_ day: Date) {
+        let cal = Calendar.current
+        if let current = model.selectedJobsDay,
+           cal.isDate(current, inSameDayAs: day) || cal.isDateInToday(day) {
+            model.showJobsDay(nil)
+        } else {
+            model.showJobsDay(day)
+        }
+    }
+
+    @ViewBuilder
+    private func lists(waiting: [DesktopSession], unread: [DesktopSession], running: [DesktopSession],
+                       upcoming: [ScheduledTask], paused: [ScheduledTask], recent: [DesktopSession]) -> some View {
+        let prefs = model.prefs
+        Group {
             if !waiting.isEmpty {
                 section("Action required", color: Crystal.amberText)
                 ForEach(waiting) { runRow($0) }
@@ -53,6 +79,111 @@ struct ScheduledPage: View {
             if prefs.showRecentRuns, !recent.isEmpty {
                 section("Recent runs", color: Crystal.secondary)
                 ForEach(recent) { pastRow($0) }
+            }
+        }
+    }
+
+    /// Row id the day view's back button reports for hover highlighting.
+    static let dayBackId = "__day-back"
+
+    /// One day: the runs that started then, slots skipped, and what's still to come, each row
+    /// opening its run or its job.
+    @ViewBuilder
+    private func dayView(_ date: Date) -> some View {
+        let day = model.jobs.day(date, now: now)
+        let backHovered = model.hoveredSessionId == Self.dayBackId
+        HStack(spacing: 10) {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(backHovered ? Crystal.text : Crystal.secondary)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Crystal.button))
+                .glassEdge(Circle())
+            Text(Moment.longDay(date))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Crystal.text)
+            if Calendar.current.isDateInToday(date) {
+                Text("Today")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Crystal.tertiary)
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(backHovered ? Crystal.rowHover : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture { model.showJobsDay(nil) }
+        .pointingHand()
+        .reportsRowFrame(Self.dayBackId)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Back to all jobs, \(Moment.longDay(date))")
+        if day.isEmpty {
+            Text("No job ran or is due this day")
+                .font(.system(size: 13))
+                .foregroundStyle(Crystal.tertiary)
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        if !day.runs.isEmpty {
+            section("Runs", color: Crystal.secondary)
+            ForEach(day.runs) { dayRunRow($0) }
+        }
+        if !day.skipped.isEmpty {
+            section("Skipped", color: Crystal.secondary)
+            ForEach(day.skipped, id: \.self) { slotRow($0, skipped: true) }
+        }
+        if !day.upcoming.isEmpty {
+            section(Calendar.current.isDateInToday(date) ? "Still to come" : "Scheduled", color: Crystal.secondary)
+            ForEach(day.upcoming, id: \.self) { slotRow($0, skipped: false) }
+        }
+    }
+
+    /// A run that day: how it went and when; opens its response.
+    private func dayRunRow(_ run: DesktopSession) -> some View {
+        let status = run.status(at: now)
+        let task = model.jobs.task(run.scheduledTaskId)
+        let id = "dayrun:\(run.id)"
+        let at = run.createdAt ?? now
+        return ItemRow(
+            id: id,
+            title: task?.name ?? run.displayTitle,
+            badge: (task?.source ?? run.source).badge,
+            richSubtitle: Text(ScheduleFormat.result(status).capitalized).foregroundColor(ScheduleFormat.color(status))
+                + Text(" · started \(Moment.clockTime(at))"),
+            time: ScheduleFormat.duration(run, now: now),
+            height: 46,
+            isHovered: model.hoveredSessionId == id,
+            onTap: { model.selectedRunId = run.id }
+        ) {
+            if status == .finished {
+                Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
+            } else {
+                DesktopGlyph(status: status)
+            }
+        }
+    }
+
+    /// A job's slot that day, skipped or still to come; opens the job.
+    private func slotRow(_ slot: JobsDay.Slot, skipped: Bool) -> some View {
+        let task = model.jobs.task(slot.taskId)
+        let id = "slot:\(slot.taskId):\(Int(slot.at.timeIntervalSince1970))"
+        return ItemRow(
+            id: id,
+            title: task?.name ?? slot.taskId,
+            badge: task?.source.badge,
+            subtitle: skipped ? "Skipped · \(task?.scheduleSummary ?? "")" : task?.scheduleSummary ?? "",
+            time: Moment.clockTime(slot.at),
+            timeColor: skipped ? Crystal.tertiary : Crystal.text,
+            height: 46,
+            isHovered: model.hoveredSessionId == id,
+            onTap: { model.selectedTaskId = slot.taskId }
+        ) {
+            if skipped {
+                Glyph(symbol: "forward.end", color: Crystal.tertiary, size: 14, weight: .medium)
+            } else {
+                Glyph(symbol: "clock", color: Crystal.secondary, size: 16, weight: .medium)
             }
         }
     }

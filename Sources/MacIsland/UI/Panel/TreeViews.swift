@@ -452,6 +452,7 @@ enum Moment {
     nonisolated(unsafe) private static let dateTime = formatter("d MMM HH:mm")
     nonisolated(unsafe) private static let weekday = formatter("EEE")
     nonisolated(unsafe) private static let date = formatter("d MMM")
+    nonisolated(unsafe) private static let longDate = formatter("EEEE, d MMMM")
 
     /// "22:00" today, "Mon 08:00" within a week, "8 Dec 10:00" further.
     static func when(_ date: Date, now: Date) -> String {
@@ -471,6 +472,8 @@ enum Moment {
 
     static func clockTime(_ date: Date) -> String { time.string(from: date) }
     static func weekdayName(_ date: Date) -> String { weekday.string(from: date) }
+    /// "Sunday, 29 November".
+    static func longDay(_ date: Date) -> String { longDate.string(from: date) }
 }
 
 extension String {

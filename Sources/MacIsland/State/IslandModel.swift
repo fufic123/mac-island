@@ -108,6 +108,7 @@ final class IslandModel {
                 showsIdle = false
                 selectedRunId = nil
                 selectedTaskId = nil
+                selectedJobsDay = nil
                 page = .all
                 pageDrag = 0
                 isPageDragging = false
@@ -202,6 +203,18 @@ final class IslandModel {
     }
 
     var selectedTask: ScheduledTask? { jobs.task(selectedTaskId) }
+
+    /// A day picked in the week strip: the Jobs page shows that day's runs and schedule instead
+    /// of its lists. Start of the day; nil for the lists.
+    var selectedJobsDay: Date?
+
+    /// A day in the week strip was clicked, on the Jobs page or over a run's response.
+    func showJobsDay(_ day: Date?) {
+        selectedRunId = nil
+        selectedTaskId = nil
+        selectedJobsDay = day.map { Calendar.current.startOfDay(for: $0) }
+        if pages.contains(.jobs) { show(page: .jobs) }
+    }
 
     /// What Claude said at the end of a run: the hooks' copy when the run's Claude Code session
     /// reported to the island, else the run's record or transcript.
@@ -436,6 +449,7 @@ final class IslandModel {
         selectedSessionId = nil
         selectedRunId = nil
         selectedTaskId = nil
+        selectedJobsDay = nil
         isExpanded = true
         page = pages.contains(.jobs) ? .jobs : .all
     }

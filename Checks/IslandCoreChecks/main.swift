@@ -399,6 +399,40 @@ func runJobChecks() {
     check(JobsStore.latestPerJob([recentRun("x", task: nil, ago: 1), recentRun("y", task: nil, ago: 2)], limit: 3).count == 2,
           "runs without a job aren't merged")
 
+    // A day of the week strip, opened: that day's runs, skipped slots and runs still to come.
+    do {
+        func at(_ iso: String) -> Date { try! Date(iso, strategy: .iso8601) }
+        var daily = ScheduledTask(id: "daily", name: "Daily", source: .code)
+        daily.cron = CronSchedule("0 22 * * *")
+        var morning = ScheduledTask(id: "morning", name: "Morning", source: .code)
+        morning.cron = CronSchedule("0 8 * * *")
+        morning.skips = [at("2026-11-29T08:00:00Z")]
+        var once = ScheduledTask(id: "once", name: "Once", source: .code)
+        once.fireAt = at("2026-11-30T15:00:00Z")
+        func dayRun(_ id: String, _ task: String, _ iso: String) -> DesktopSession {
+            var s = DesktopSession(id: "local_\(id)", source: .code)
+            s.scheduledTaskId = task
+            s.createdAt = at(iso)
+            return s
+        }
+        let dayStore = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+        dayStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [daily, morning, once], sessions: [
+            dayRun("d28", "daily", "2026-11-28T22:00:00Z"), dayRun("d29", "daily", "2026-11-29T22:00:00Z"),
+            dayRun("m30", "morning", "2026-11-30T08:00:00Z"), dayRun("o30", "once", "2026-11-30T09:00:00Z"),
+        ]), now: now)
+        let today = dayStore.day(now, now: now, calendar: utc)
+        check(today.runs.map(\.id) == ["local_m30"] && today.upcoming == [JobsDay.Slot(taskId: "daily", at: at("2026-11-30T22:00:00Z"))]
+              && today.skipped.isEmpty, "today lists its job runs and what's still to come, not a one-off task")
+        let yesterday = dayStore.day(now.addingTimeInterval(-86400), now: now, calendar: utc)
+        check(yesterday.runs.map(\.id) == ["local_d29"] && yesterday.upcoming.isEmpty
+              && yesterday.skipped == [JobsDay.Slot(taskId: "morning", at: at("2026-11-29T08:00:00Z"))],
+              "a past day lists its runs and skipped slots, nothing to come")
+        let tomorrow = dayStore.day(now.addingTimeInterval(86400), now: now, calendar: utc)
+        check(tomorrow.runs.isEmpty && tomorrow.upcoming.map(\.taskId) == ["morning", "daily"],
+              "a future day lists its scheduled runs in order")
+        check(dayStore.day(at("2026-11-20T12:00:00Z"), now: now, calendar: utc).isEmpty, "a quiet day is empty")
+    }
+
     // Claude Code's saved crons: recurring, unexpired ones only, from the projects it knows,
     // never looking into folders guarded by a privacy prompt.
     let project = fixtures.appendingPathComponent("cli/project").path

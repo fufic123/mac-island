@@ -94,8 +94,10 @@ struct RunResponsePanel: View {
             MeasuredScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     // The week as on the Jobs page, with this run's day lit.
+                    // Clicking a day opens it on the Jobs page.
                     WeekStrip(tasks: model.jobs.recurringTasks, runs: model.jobs.recurringRuns, now: now,
-                              selected: run.createdAt ?? now)
+                              selected: run.createdAt ?? now, hoveredId: model.hoveredSessionId,
+                              onPick: { model.showJobsDay($0) })
                         .padding(.top, 4)
 
                     HStack(alignment: .firstTextBaseline, spacing: 8) {

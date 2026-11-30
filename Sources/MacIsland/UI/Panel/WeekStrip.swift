@@ -10,6 +10,12 @@ struct WeekStrip: View {
     /// The day lit up: today on the Jobs page, the run's own day on its response.
     var selected: Date?
     var showsLegend = true
+    /// The day picked to see on its own: ringed, besides lit.
+    var picked: Date?
+    /// Row under the cursor (the model's hovered id), to light the day cell under it.
+    var hoveredId: String?
+    /// Makes the days clickable.
+    var onPick: ((Date) -> Void)?
 
     private enum Mark: Hashable { case finished, neededYou, stopped, running, upcoming }
 
@@ -23,7 +29,8 @@ struct WeekStrip: View {
             HStack(spacing: 4) {
                 ForEach((-3 + shift)...(3 + shift), id: \.self) { offset in
                     let day = cal.date(byAdding: .day, value: offset, to: today) ?? today
-                    dayCell(day, offset: offset, isLit: day == lit, marks: marks(on: day, calendar: cal))
+                    dayCell(day, offset: offset, isLit: day == lit, isPicked: picked.map { cal.isDate($0, inSameDayAs: day) } ?? false,
+                            marks: marks(on: day, calendar: cal))
                 }
             }
             if showsLegend {
@@ -42,7 +49,33 @@ struct WeekStrip: View {
 
     nonisolated static let stoppedGrey = Color(hex: 0x636366)
 
-    private func dayCell(_ day: Date, offset: Int, isLit: Bool, marks: [Mark]) -> some View {
+    /// Row id a day cell reports for hover highlighting.
+    static func cellId(_ day: Date) -> String { "day:\(Int(day.timeIntervalSince1970))" }
+
+    @ViewBuilder
+    private func dayCell(_ day: Date, offset: Int, isLit: Bool, isPicked: Bool, marks: [Mark]) -> some View {
+        let cell = cellBody(day, offset: offset, isLit: isLit, marks: marks)
+            .overlay {
+                if isPicked {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Crystal.secondary.opacity(0.6), lineWidth: 1)
+                }
+            }
+        if let onPick {
+            let id = Self.cellId(day)
+            cell
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(!isLit && hoveredId == id ? Crystal.rowHover : .clear))
+                .contentShape(Rectangle())
+                .onTapGesture { onPick(day) }
+                .pointingHand()
+                .reportsRowFrame(id)
+                .accessibilityAddTraits(.isButton)
+        } else {
+            cell
+        }
+    }
+
+    private func cellBody(_ day: Date, offset: Int, isLit: Bool, marks: [Mark]) -> some View {
         VStack(spacing: 3) {
             Text(offset == 0 ? "Today" : Moment.weekdayName(day))
                 .font(.system(size: 10.5, weight: .semibold))

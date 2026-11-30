@@ -151,6 +151,13 @@ enum ScreenshotRenderer {
         upcomingModel.page = .jobs
         upcomingModel.showsUpcoming = true
         shots.append(Shot(name: "feature-jobs-upcoming", model: upcomingModel))
+        // A day picked in the week strip: one gone by, one ahead.
+        for (name, offset) in [("feature-jobs-day", -1), ("feature-jobs-day-ahead", 1)] {
+            let dayModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+            dayModel.page = .jobs
+            dayModel.selectedJobsDay = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: now))
+            shots.append(Shot(name: name, model: dayModel))
+        }
         // A run opened on its response, as the collapsed clock opens it.
         let responseModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         responseModel.page = .jobs
