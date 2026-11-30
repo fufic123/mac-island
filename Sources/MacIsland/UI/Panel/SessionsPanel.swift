@@ -35,11 +35,11 @@ struct SessionsPanel: View {
                     let rows = sessions.filter { $0.displayGroup == group }
                     if !rows.isEmpty {
                         groupTitle(group.title, color: color(for: group))
-                        ForEach(rows) { row($0, height: 52, radius: 14, mixed: mixed) }
+                        ForEach(rows) { row($0, height: 52, radius: 14, mixed: mixed).disclosed($0.isQuiet && mode == .collapse) }
                     }
                 }
             } else {
-                ForEach(sessions) { row($0, height: 56, radius: 16, mixed: mixed) }
+                ForEach(sessions) { row($0, height: 56, radius: 16, mixed: mixed).disclosed($0.isQuiet && mode == .collapse) }
                     .padding(.top, 8)
             }
             if !orphans.isEmpty {
@@ -115,9 +115,9 @@ struct SessionsPanel: View {
 
     /// A row under the list that opens or folds the quiet sessions.
     private func idleToggle(count: Int) -> some View {
-        FoldRow(model: model, id: Self.idleToggleId, symbol: "moon.zzz",
-                label: count == 1 ? "1 idle session" : "\(count) idle sessions",
-                openLabel: "Hide idle sessions", isOpen: model.showsIdle) {
+        DisclosureRow(model: model, id: Self.idleToggleId, symbol: "moon.zzz",
+                      label: count == 1 ? "1 idle session" : "\(count) idle sessions",
+                      openLabel: "Hide idle sessions", isOpen: model.showsIdle) {
             model.showsIdle.toggle()
         }
     }

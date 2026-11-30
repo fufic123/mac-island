@@ -70,8 +70,8 @@ struct ScheduledPage: View {
                 ForEach(running) { runRow($0) }
             }
             if prefs.showUpcoming, !upcoming.isEmpty || !paused.isEmpty {
-                upcomingToggle(count: upcoming.count + paused.count, next: upcoming.first?.nextRun(after: now))
-                if model.showsUpcoming {
+                DisclosureSection(header: upcomingToggle(count: upcoming.count + paused.count,
+                                                         next: upcoming.first?.nextRun(after: now))) {
                     ForEach(upcoming) { taskRow($0) }
                     ForEach(paused) { taskRow($0).opacity(0.6) }
                 }
@@ -190,12 +190,12 @@ struct ScheduledPage: View {
 
     /// "5 upcoming jobs · next 22:00 ⌄": folds the schedules away, as idle sessions fold on the
     /// other pages; the week strip already shows when they run. Starts as Settings say.
-    private func upcomingToggle(count: Int, next: Date?) -> some View {
-        FoldRow(model: model, id: Self.upcomingToggleId, symbol: "clock",
-                label: count == 1 ? "1 upcoming job" : "\(count) upcoming jobs",
-                openLabel: "Hide upcoming jobs",
-                detail: next.map { "next \(Moment.when($0, now: now))" },
-                isOpen: model.showsUpcoming) {
+    private func upcomingToggle(count: Int, next: Date?) -> DisclosureRow {
+        DisclosureRow(model: model, id: Self.upcomingToggleId, symbol: "clock",
+                      label: count == 1 ? "1 upcoming job" : "\(count) upcoming jobs",
+                      openLabel: "Hide upcoming jobs",
+                      detail: next.map { "next \(Moment.when($0, now: now))" },
+                      isOpen: model.showsUpcoming) {
             model.showsUpcoming.toggle()
         }
     }
