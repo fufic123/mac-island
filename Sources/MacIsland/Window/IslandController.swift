@@ -266,12 +266,23 @@ final class IslandController {
         }
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel], handler: { [weak self] event in
             let isScroll = event.type == .scrollWheel
-            let vertical = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+            // Scrolling deltas only exist on scroll events: asking a mouse-down for them throws,
+            // and AppKit then drops the click (no click in the island ever landed).
+            let vertical = isScroll && abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+            let window = event.windowNumber
             MainActor.assumeIsolated {
-                guard let self, self.model.showsAutoOpenedRun else { return }
-                if isScroll ? vertical : self.isInReportBody(NSEvent.mouseLocation) {
+                guard let self else { return }
+                let mouse = NSEvent.mouseLocation
+                if !isScroll {
+                    let ignores = self.panel?.ignoresMouseEvents ?? true
+                    log.info("mouseDown in app at \(mouse.debugDescription, privacy: .public) window=\(window) inIsland=\(self.isInIsland(mouse)) ignoresMouse=\(ignores)")
+                }
+                guard self.model.showsAutoOpenedRun else { return }
+                if isScroll ? vertical : self.isInReportBody(mouse) {
+                    log.info("auto-opened report engaged by \(isScroll ? "scroll" : "click", privacy: .public)")
                     self.model.engageAutoOpenedRun()
-                } else if !isScroll, !self.isInIsland(NSEvent.mouseLocation) {
+                } else if !isScroll, !self.isInIsland(mouse) {
+                    log.info("click outside closes the auto-opened report")
                     self.model.isExpanded = false
                 }
             }

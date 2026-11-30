@@ -22,7 +22,8 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func mouseDown(with event: NSEvent) {
-        log.info("mouseDown at \(event.locationInWindow.debugDescription, privacy: .public)")
+        let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow).map { String(describing: type(of: $0)) } ?? "nil"
+        log.info("mouseDown at \(event.locationInWindow.debugDescription, privacy: .public) hit=\(hit, privacy: .public)")
         super.mouseDown(with: event)
     }
 }
