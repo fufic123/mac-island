@@ -1,0 +1,169 @@
+import Foundation
+import IslandCore
+
+/// Made-up sessions, background jobs, Cowork sessions and scheduled tasks, shared by the
+/// screenshot renderer and the live demo mode (`--demo`). Everything lives in memory; the only
+/// file written is a subagent's metadata in a temporary folder, so the tree can nest it.
+@MainActor
+enum DemoData {
+    /// The moment the demo is set at; ages and times are counted back from it.
+    static let now = Date()
+
+    /// No folder to read: a store only `load` fills.
+    static let nowhere = URL(fileURLWithPath: "/nonexistent")
+
+    static func emptyJobsStore() -> JobsStore {
+        JobsStore(jobsRoot: nowhere, desktopBase: nowhere, cronConfig: nowhere)
+    }
+
+    /// Three sessions: one working with two subagents, one finished, one idle.
+    static func demoStore() -> SessionStore {
+        let store = SessionStore()
+        apply(store, "web", ["hook_event_name": "UserPromptSubmit", "prompt": "Plan dark mode"], ago: 1500)
+        apply(store, "web", ["hook_event_name": "Stop",
+                             "last_assistant_message": "Plan ready: swap the color tokens for semantic ones, then update the snapshot tests. Start?"], ago: 760)
+        apply(store, "web", ["hook_event_name": "UserPromptSubmit", "prompt": "Add dark mode"], ago: 754)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Agent",
+                             "tool_input": ["description": "Audit color tokens", "subagent_type": "Explore"]], ago: 300)
+        apply(store, "web", ["hook_event_name": "SubagentStart", "agent_id": "w1", "agent_type": "Explore"], ago: 300)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Agent",
+                             "tool_input": ["description": "Update snapshot tests", "subagent_type": "general-purpose"]], ago: 120)
+        apply(store, "web", ["hook_event_name": "SubagentStart", "agent_id": "w2", "agent_type": "general-purpose"], ago: 120)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Edit",
+                             "tool_input": ["file_path": "/Users/me/web/src/theme.ts"]], ago: 4)
+
+        apply(store, "api", ["hook_event_name": "UserPromptSubmit", "prompt": "Ship the migration"], ago: 95)
+        apply(store, "api", ["hook_event_name": "PreToolUse", "tool_name": "Bash",
+                             "tool_input": ["command": "npm test"]], ago: 10)
+
+        apply(store, "docs", ["hook_event_name": "UserPromptSubmit", "prompt": "Fix the install guide"], ago: 400)
+        apply(store, "docs", ["hook_event_name": "Stop",
+                              "last_assistant_message": "Rewrote the install guide and fixed 4 broken links. Want me to add a troubleshooting section for Apple silicon too?"], ago: 178)
+
+        apply(store, "cli", ["hook_event_name": "SessionStart"], ago: 3600)
+        return store
+    }
+
+    /// The demo sessions plus a subagent launched by another subagent, from its metadata.
+    static func treeStore() -> SessionStore {
+        let store = demoStore()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("island-demo-\(UUID().uuidString)")
+        let subagents = dir.appendingPathComponent("web/subagents")
+        try? FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        try? #"{"description":"Check contrast ratios","agentType":"Explore","parentAgentId":"w1","spawnDepth":2}"#
+            .write(to: subagents.appendingPathComponent("agent-w3.meta.json"), atomically: true, encoding: .utf8)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Read", "agent_id": "w3", "agent_type": "Explore",
+                             "transcript_path": dir.appendingPathComponent("web.jsonl").path,
+                             "tool_input": ["file_path": "/Users/me/web/src/tokens.css"]], ago: 40)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Grep", "agent_id": "w1",
+                             "tool_input": ["pattern": "--color-"]], ago: 30)
+        return store
+    }
+
+    /// Jobs, Cowork sessions and scheduled tasks for the demo.
+    static func demoJobs() -> JobsStore {
+        let (jobs, snapshot) = jobsSnapshot()
+        let store = emptyJobsStore()
+        store.load(jobs: jobs, snapshot: snapshot)
+        return store
+    }
+
+    /// Background agent jobs, and the scheduled tasks with their runs and Cowork sessions.
+    static func jobsSnapshot() -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot) {
+        func ms(_ ago: TimeInterval) -> Date { now.addingTimeInterval(-ago) }
+        var notes = BackgroundJob(id: "a1b2c3d4")
+        notes.name = "release-notes-0.3.20"
+        notes.state = .blocked
+        notes.needs = "Publish the notes as a draft release, or wait for #141?"
+        notes.suggestedReply = "Publish as a draft"
+        notes.sessionId = "job-notes"
+        notes.resumeSessionId = "web"
+        notes.createdAt = ms(1400)
+        notes.updatedAt = ms(362)
+        notes.prs = [LinkedPR(id: "142", href: "https://github.com/acme/web/pull/142")]
+        var bump = BackgroundJob(id: "b2c3d4e5")
+        bump.name = "bump-swift-tools"
+        bump.detail = "updating Package.swift"
+        bump.sessionId = "job-bump"
+        bump.resumeSessionId = "web"
+        bump.createdAt = ms(231)
+        bump.updatedAt = ms(5)
+        bump.prs = [LinkedPR(id: "143", href: "https://github.com/acme/web/pull/143")]
+        var cache = BackgroundJob(id: "c3d4e5f6")
+        cache.name = "migrate-ci-cache"
+        cache.state = .done
+        cache.detail = "Cached node_modules in CI"
+        cache.resumeSessionId = "api"
+        cache.createdAt = ms(1900)
+        cache.updatedAt = ms(1380)
+        cache.prs = [LinkedPR(id: "57", href: "https://github.com/acme/api/pull/57")]
+
+        func session(_ id: String, _ source: DesktopSource, _ title: String, created: TimeInterval, activity: TimeInterval,
+                     edge: TimeInterval, turns: Int, needs: Bool = false, task: String? = nil) -> DesktopSession {
+            var s = DesktopSession(id: "local_\(id)-0000-4000-8000-000000000000", source: source)
+            s.title = title
+            s.createdAt = ms(created)
+            s.lastActivityAt = ms(activity)
+            s.lastTurnEdgeAt = ms(edge)
+            s.completedTurns = turns
+            s.needsInput = needs
+            s.scheduledTaskId = task
+            return s
+        }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        func at(_ day: Int, _ hour: Int) -> TimeInterval {
+            now.timeIntervalSince(cal.date(byAdding: .hour, value: day * 24 + hour, to: today)!)
+        }
+        let sessions = [
+            session("c0000001", .cowork, "Q4 vendor contracts review", created: 900, activity: 195, edge: 400, turns: 2, needs: true),
+            session("c0000002", .cowork, "Competitor pricing table", created: 430, activity: 4, edge: 430, turns: 0),
+            session("c0000003", .cowork, "Clean up Downloads", created: 400, activity: 60, edge: 348, turns: 1),
+            session("c0000004", .cowork, "Draft launch FAQ", created: 9000, activity: 8758, edge: 8758, turns: 3),
+            session("r0000001", .code, "Weekend dependency audit", created: 150, activity: 3, edge: 150, turns: 0, task: "audit"),
+            session("r0000002", .code, "Nightly changelog draft", created: at(-1, 22), activity: at(-1, 22) - 192,
+                    edge: at(-1, 22) - 192, turns: 1, task: "changelog"),
+            session("r0000003", .code, "Nightly changelog draft", created: at(-3, 22), activity: at(-3, 22) - 20,
+                    edge: at(-3, 22) - 20, turns: 0, task: "changelog"),
+            session("r0000004", .code, "Morning inbox triage", created: at(-3, 8), activity: at(-3, 8) - 300,
+                    edge: at(-3, 8) - 300, turns: 2, task: "triage"),
+            session("r0000005", .code, "Morning inbox triage", created: at(-2, 8), activity: at(-2, 8) - 260,
+                    edge: at(-2, 8) - 260, turns: 2, task: "triage"),
+        ]
+        var runs = sessions
+        runs[7].needsInput = false
+        var audit = ScheduledTask(id: "audit", name: "Weekend dependency audit", source: .code)
+        audit.cronExpression = "0 14 * * 0"
+        audit.cron = CronSchedule("0 14 * * 0")
+        var changelog = ScheduledTask(id: "changelog", name: "Nightly changelog draft", source: .code)
+        changelog.cronExpression = "0 22 * * *"
+        changelog.cron = CronSchedule("0 22 * * *")
+        var triage = ScheduledTask(id: "triage", name: "Morning inbox triage", source: .cowork)
+        triage.cronExpression = "0 8 * * 1-5"
+        triage.cron = CronSchedule("0 8 * * 1-5")
+        var quarterly = ScheduledTask(id: "quarterly", name: "Quarterly report reminder", source: .cowork)
+        quarterly.fireAt = cal.date(byAdding: .hour, value: 2 * 24 + 10, to: today)
+        var backup = ScheduledTask(id: "backup", name: "Sunday backup check", source: .code)
+        backup.cronExpression = "0 9 * * 0"
+        backup.cron = CronSchedule("0 9 * * 0")
+        backup.enabled = false
+        backup.lastRunAt = cal.date(byAdding: .day, value: -22, to: today)
+        var flakes = ScheduledTask(id: "/Users/me/api#3f9a1c2e", name: "Check CI for flaky tests", source: .cli)
+        flakes.cronExpression = "0 */2 * * *"
+        flakes.cron = CronSchedule("0 */2 * * *")
+        flakes.lastRunAt = cal.date(byAdding: .minute, value: -50, to: now)
+
+        return ([notes, bump, cache], DesktopSnapshot(tasks: [audit, changelog, triage, quarterly, backup, flakes], sessions: runs))
+    }
+
+    /// Feeds a made-up hook event to the store, `ago` seconds before `now`.
+    static func apply(_ store: SessionStore, _ project: String, _ payload: [String: Any], ago: TimeInterval,
+                      reply: HookReply? = nil) {
+        var full: [String: Any] = ["session_id": project, "cwd": "/Users/me/\(project)"]
+        full.merge(payload) { _, new in new }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["source": "claude", "term_program": "iTerm.app",
+                                                                      "git_branch": "main", "payload": full]),
+              let envelope = try? HookEnvelope.decode(data) else { return }
+        store.apply(envelope, reply: reply, at: now.addingTimeInterval(-ago))
+    }
+}

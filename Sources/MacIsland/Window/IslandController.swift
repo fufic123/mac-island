@@ -5,8 +5,11 @@ import SwiftUI
 /// Owns the panel, keeps it pinned over the notch, expands it on hover and peeks on events.
 @MainActor
 final class IslandController {
-    private let store = SessionStore()
+    private let store: SessionStore
     let model: IslandModel
+    /// Made-up sessions and jobs instead of real ones (`--demo`); nil normally.
+    private let demo: DemoMode?
+    private var demoTimers: [Timer] = []
     private var pruneTimer: Timer?
     private var interruptTimer: Timer?
     /// Set after an action closed the island under the cursor; cleared when the cursor leaves.
@@ -38,7 +41,16 @@ final class IslandController {
     private let collapseDelay: TimeInterval = 0.15
 
     init() {
-        model = IslandModel(store: store)
+        if DemoMode.isOn {
+            let demo = DemoMode()
+            self.demo = demo
+            store = DemoData.treeStore()
+            model = IslandModel(store: store, jobs: demo.jobs)
+        } else {
+            demo = nil
+            store = SessionStore()
+            model = IslandModel(store: store)
+        }
     }
 
     func show() {
@@ -48,7 +60,8 @@ final class IslandController {
             model: model,
             onFocus: { [weak self] in
                 store.markSeen(sessionId: $0.id)
-                TerminalFocuser.focus($0)
+                // Demo sessions have no terminal.
+                if self?.demo == nil { TerminalFocuser.focus($0) }
                 self?.dismissAfterAction()
             },
             onDecide: { store.decide(sessionId: $0, requestId: $1, decision: $2) },
@@ -62,7 +75,8 @@ final class IslandController {
         hoverTracker = HoverTracker(view: hosting) { [weak self] in self?.updateHover() }
         store.onSignal = { [weak self] in self?.showPeek(Peek($0)) }
         model.openURL = { [weak self] url in
-            NSWorkspace.shared.open(url)
+            // Demo links lead nowhere real: don't open them.
+            if self?.demo == nil { NSWorkspace.shared.open(url) }
             self?.dismissAfterAction()
         }
         model.openJob = { [weak self] in self?.openJob($0) }
@@ -93,10 +107,32 @@ final class IslandController {
             MainActor.assumeIsolated { self?.layout() }
         }
         startMouseTracking()
-        startHookServer()
-        startOnboarding()
-        startUpdateChecks()
+        if let demo {
+            startDemo(demo)
+        } else {
+            startHookServer()
+            startOnboarding()
+            startUpdateChecks()
+        }
         startSwipeTracking()
+    }
+
+    /// Demo mode keeps time and hover current and lets the made-up runs come and go; it reads
+    /// and writes nothing real.
+    private func startDemo(_ demo: DemoMode) {
+        let model = model
+        demo.onChange = { model.clock = .now }
+        demo.start()
+        demoTimers = [
+            Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+                MainActor.assumeIsolated { model.clock = .now }
+            },
+            // The island can grow or shrink under a cursor that isn't moving.
+            Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+                MainActor.assumeIsolated { [weak self] in self?.updateHover() }
+            },
+        ]
+        NSLog("MacIsland: demo mode, showing made-up sessions and jobs")
     }
 
     private static let sessionsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -174,6 +210,7 @@ final class IslandController {
     /// A background job opens where it runs: its own session's terminal when the island knows it,
     /// otherwise `claude attach` in a new Terminal window.
     private func openJob(_ job: BackgroundJob) {
+        guard demo == nil else { return dismissAfterAction() }
         if let session = job.sessionId.flatMap({ store.sessions[$0] }) {
             store.markSeen(sessionId: session.id)
             TerminalFocuser.focus(session)

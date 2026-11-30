@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller?.show()
         settings.onReconnect = { [weak self] in self?.controller?.offerConnect() }
         settings.onCheckForUpdates = { [weak self] in self?.controller?.checkForUpdate(manual: true) }
-        LoginItem.enableOnce()
+        if !DemoMode.isOn { LoginItem.enableOnce() }
     }
 
     @objc private func checkForUpdates() {
@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeMainMenu() -> NSMenu {
         let name = "Mac Island"
         let appMenu = NSMenu(title: name)
+        if DemoMode.isOn {
+            appMenu.addItem(withTitle: "Demo Mode: Made-Up Data", action: nil, keyEquivalent: "")
+            appMenu.addItem(.separator())
+        }
         appMenu.addItem(withTitle: "About \(name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         let update = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         update.target = self
