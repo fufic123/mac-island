@@ -59,6 +59,14 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Picker("Hide Desktop chats idle longer than",
+                       selection: Binding(get: { prefs.desktopIdleLimit }, set: { prefs.desktopIdleLimit = $0 })) {
+                    ForEach(DesktopIdleLimit.allCases) { Text($0.title).tag($0) }
+                }
+                Text("Claude Desktop keeps its Code chats running, so old ones would stay idle forever. A hidden chat comes back as soon as something happens in it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Picker("Finished light", selection: Binding(get: { prefs.finishedGlow }, set: { prefs.finishedGlow = $0 })) {
                     ForEach(FinishedGlow.allCases) { Text($0.title).tag($0) }
                 }

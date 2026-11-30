@@ -311,6 +311,35 @@ MainActor.assumeIsolated {
     store.apply(envelope(["session_id": sid, "hook_event_name": "SessionEnd"]))
     store.applyDiscovery(states, processes: [ClaudeProcess(pid: 4242, cwd: "/tmp/found", tty: nil)])
     check(store.sessions[sid] == nil, "an ended session stays ended")
+
+    // Claude Desktop keeps old Code chats' processes alive: past the limit they leave the idle fold.
+    do {
+        let desk = SessionStore()
+        let at = Date.now
+        func state(_ id: String, entry: String, ago: TimeInterval, phase: TranscriptState.Phase) -> TranscriptState {
+            var t = TranscriptState(sessionId: id, path: "/x/\(id)", modified: at.addingTimeInterval(-ago), cwd: "/tmp/\(id)", phase: phase)
+            t.entrypoint = entry
+            t.lastAt = at.addingTimeInterval(-ago)
+            t.lastPromptAt = at.addingTimeInterval(-ago - 5)
+            t.lastMessage = "Done."
+            return t
+        }
+        let procs = [ClaudeProcess(pid: 501, cwd: "/tmp/old-desk", tty: nil, sessionId: "old-desk"),
+                     ClaudeProcess(pid: 502, cwd: "/tmp/new-desk", tty: nil, sessionId: "new-desk"),
+                     ClaudeProcess(pid: 503, cwd: "/tmp/old-cli", tty: nil, sessionId: "old-cli")]
+        desk.applyDiscovery([state("old-desk", entry: "claude-desktop", ago: 8 * 86400, phase: .done),
+                             state("new-desk", entry: "claude-desktop", ago: 3600, phase: .done),
+                             state("old-cli", entry: "cli", ago: 8 * 86400, phase: .done)], processes: procs, now: at)
+        let ids = Set(desk.listed(at: at).map(\.id))
+        check(desk.sessions["old-desk"]?.isQuiet == true && !ids.contains("old-desk") && ids.contains("new-desk"),
+              "a Desktop chat idle for over a day leaves the idle fold; a recent one stays")
+        check(ids.contains("old-cli"), "an old idle terminal session is still listed")
+        desk.desktopIdleLimit = nil
+        check(desk.listed(at: at).contains { $0.id == "old-desk" }, "with the limit off every Desktop chat is listed")
+        desk.desktopIdleLimit = 24 * 3600
+        desk.applyDiscovery([state("old-desk", entry: "claude-desktop", ago: 0, phase: .working)], processes: procs, now: at)
+        check(desk.listed(at: at).contains { $0.id == "old-desk" }, "a hidden Desktop chat comes back when it gets busy again")
+    }
 }
 
 /// Fixture files for the readers, next to this folder: Checks/Fixtures.

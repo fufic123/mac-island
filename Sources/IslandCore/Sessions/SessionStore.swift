@@ -61,8 +61,23 @@ public final class SessionStore {
 
     public init() {}
 
+    /// Claude Desktop keeps a Code chat's process alive for as long as the chat exists, so its
+    /// old chats would sit in the idle fold forever. Quiet Desktop sessions with nothing new for
+    /// longer than this aren't listed (until something happens in them again); nil lists them all.
+    public var desktopIdleLimit: TimeInterval? = 24 * 3600
+
     /// Sessions listed as sessions. Background jobs (`claude --bg`) are listed with the jobs.
-    public var listed: [AgentSession] { sessions.values.filter { !$0.isBackgroundJob } }
+    public var listed: [AgentSession] { listed(at: .now) }
+
+    public func listed(at now: Date) -> [AgentSession] {
+        sessions.values.filter { !$0.isBackgroundJob && !isLongIdleDesktop($0, at: now) }
+    }
+
+    /// A Desktop chat left alone past `desktopIdleLimit`: quiet, and no event since.
+    public func isLongIdleDesktop(_ s: AgentSession, at now: Date) -> Bool {
+        guard let limit = desktopIdleLimit, s.termProgram == "claude-desktop", s.isQuiet else { return false }
+        return now.timeIntervalSince(s.lastEventAt) > limit
+    }
 
     /// Attention first, then working, done, idle; most recent first within a group.
     public var sorted: [AgentSession] {

@@ -28,6 +28,31 @@ enum FinishedGlow: String, CaseIterable, Identifiable {
     }
 }
 
+/// How long a quiet Claude Desktop chat stays in the idle fold. Desktop keeps a chat's process
+/// alive, so without a limit old chats never leave.
+enum DesktopIdleLimit: String, CaseIterable, Identifiable {
+    case hour, eightHours, day, threeDays, never
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hour: "1 hour"
+        case .eightHours: "8 hours"
+        case .day: "24 hours"
+        case .threeDays: "3 days"
+        case .never: "Never"
+        }
+    }
+    var interval: TimeInterval? {
+        switch self {
+        case .hour: 3600
+        case .eightHours: 8 * 3600
+        case .day: 24 * 3600
+        case .threeDays: 3 * 24 * 3600
+        case .never: nil
+        }
+    }
+}
+
 /// The island's look. Crystal: an obsidian island lit only at its rim. Liquid Glass: a smoked
 /// glass body over a blur of the desktop, with a specular edge and slow liquid color.
 enum Design: String, CaseIterable, Identifiable {
@@ -68,6 +93,10 @@ final class Preferences {
 
     var idleMode: IdleMode {
         didSet { defaults.set(idleMode.rawValue, forKey: "idleMode") }
+    }
+
+    var desktopIdleLimit: DesktopIdleLimit {
+        didSet { defaults.set(desktopIdleLimit.rawValue, forKey: "desktopIdleLimit") }
     }
 
     var finishedGlow: FinishedGlow {
@@ -165,6 +194,7 @@ final class Preferences {
         self.design = design
         Theme.design = design
         idleMode = defaults.string(forKey: "idleMode").flatMap(IdleMode.init) ?? .collapse
+        desktopIdleLimit = defaults.string(forKey: "desktopIdleLimit").flatMap(DesktopIdleLimit.init) ?? .day
         finishedGlow = defaults.string(forKey: "finishedGlow").flatMap(FinishedGlow.init) ?? .untilOpened
         discoverSessions = defaults.object(forKey: "discoverSessions") as? Bool ?? true
         trackJobs = defaults.object(forKey: "trackJobs") as? Bool ?? true

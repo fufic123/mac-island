@@ -155,6 +155,7 @@ final class IslandController {
     private func startHookServer() {
         let store = store
         store.restore(from: Self.sessionsFile)
+        store.desktopIdleLimit = Preferences.shared.desktopIdleLimit.interval
         model.jobs.restore(from: Self.jobsSeenFile)
         let server = HookServer { envelope, reply in
             Task { @MainActor in store.apply(envelope, reply: reply) }
@@ -175,6 +176,8 @@ final class IslandController {
                 store.discoverSubagents()
                 if Preferences.shared.discoverSessions { store.discoverSessions() }
                 let prefs = Preferences.shared
+                let desktopLimit = prefs.desktopIdleLimit.interval
+                if store.desktopIdleLimit != desktopLimit { store.desktopIdleLimit = desktopLimit }
                 model.jobs.refresh(backgroundJobs: prefs.trackJobs, scheduled: prefs.scheduledSources, cowork: prefs.trackCowork,
                                    chats: prefs.trackChats)
                 store.save(to: Self.sessionsFile)
