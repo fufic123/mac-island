@@ -1,6 +1,9 @@
 import AppKit
 import IslandCore
 import SwiftUI
+import os
+
+private let log = Logger(subsystem: "com.fufic123.macisland", category: "input")
 
 /// Owns the panel, keeps it pinned over the notch, expands it on hover and peeks on events.
 @MainActor
@@ -80,7 +83,6 @@ final class IslandController {
             self?.dismissAfterAction()
         }
         model.openJob = { [weak self] in self?.openJob($0) }
-        model.closeIsland = { [weak self] in self?.dismissAfterAction() }
         model.jobs.onReport = { [weak self] in self?.openReport($0) }
 
         layout()
@@ -110,6 +112,7 @@ final class IslandController {
         }
         startMouseTracking()
         startClickTracking()
+        watchSize()
         if let demo {
             startDemo(demo)
         } else {
@@ -243,7 +246,16 @@ final class IslandController {
     private func startClickTracking() {
         if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.model.showsAutoOpenedRun else { return }
+                guard let self else { return }
+                let mouse = NSEvent.mouseLocation
+                // A click on the island that another app got: the window was still letting the
+                // mouse through. It isn't a click outside; let the next one land.
+                if self.isInIsland(mouse) {
+                    log.info("click fell through the island at \(mouse.debugDescription, privacy: .public)")
+                    self.updateClickThrough(mouse)
+                    return
+                }
+                guard self.model.showsAutoOpenedRun else { return }
                 self.model.isExpanded = false
             }
         }) {
@@ -263,6 +275,20 @@ final class IslandController {
             return event
         }) {
             monitors.append(local)
+        }
+    }
+
+    /// The island grows and shrinks without the cursor moving (a report opening by itself, a
+    /// page loading): what the mouse lands on must follow at once, not at the next move.
+    private func watchSize() {
+        withObservationTracking { _ = model.currentSize } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.updateClickThrough(NSEvent.mouseLocation)
+                    self.watchSize()
+                }
+            }
         }
     }
 
@@ -385,7 +411,10 @@ final class IslandController {
             height: size.height + hoverSlop
         )
         let ignore = !island.contains(mouse)
-        if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
+        if panel.ignoresMouseEvents != ignore {
+            panel.ignoresMouseEvents = ignore
+            log.info("mouse \(ignore ? "passes through" : "lands on", privacy: .public) the island")
+        }
     }
 
     private func updateHover() {
@@ -400,6 +429,9 @@ final class IslandController {
             holdOpenRect = nil
         }
         let inside = rect.contains(mouse) || holdOpenRect != nil
+        // A report the island opened by itself stays until the cursor has been over it; from
+        // then on leaving folds it, as any hover-opened island.
+        if inside, model.showsAutoOpenedRun, !model.autoOpenedRunHovered { model.autoOpenedRunHovered = true }
         let moved = lastMouse.map { $0 != mouse } ?? true
         lastMouse = mouse
         // A held page height lets go once the cursor moves within the page's own height.

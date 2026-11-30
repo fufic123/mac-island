@@ -40,7 +40,7 @@ struct WeekStrip: View {
         }
     }
 
-    static let stoppedGrey = Color(hex: 0x636366)
+    nonisolated static let stoppedGrey = Color(hex: 0x636366)
 
     private func dayCell(_ day: Date, offset: Int, isLit: Bool, marks: [Mark]) -> some View {
         VStack(spacing: 3) {

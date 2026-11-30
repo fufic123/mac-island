@@ -173,7 +173,8 @@ final class IslandModel {
     }
 
     /// A run whose report just arrived, opened by the island itself: it stays open until the
-    /// person closes it, and stays unread unless they click or scroll in it.
+    /// cursor has been over it and left, or a click lands outside it, and stays unread unless
+    /// they click or scroll in it.
     var autoOpenedRunId: String?
 
     /// The island is showing a report it opened by itself, not yet engaged with.
@@ -181,8 +182,9 @@ final class IslandModel {
         isExpanded && autoOpenedRunId != nil && selectedRunId == autoOpenedRunId
     }
 
-    /// Set by the controller: folds the island and keeps it shut until the cursor leaves.
-    @ObservationIgnored var closeIsland: (() -> Void)?
+    /// The cursor has been over the report the island opened by itself. Until then it stays open
+    /// wherever the cursor is; from then on, leaving the island folds it as usual (still unread).
+    var autoOpenedRunHovered = false
 
     /// The run opened on its response, while it's still around.
     var selectedRun: DesktopSession? { jobs.run(selectedRunId) }
@@ -223,8 +225,10 @@ final class IslandModel {
     var onboardingError: String?
 
     /// The connect and jq screens stay open until answered, wherever the cursor goes.
-    /// So does a job report the island opened by itself, until it's closed or read.
-    var isPinnedOpen: Bool { onboarding == .installJQ || onboarding == .connect || showsAutoOpenedRun }
+    /// So does a job report the island opened by itself, until the cursor first comes over it.
+    var isPinnedOpen: Bool {
+        onboarding == .installJQ || onboarding == .connect || (showsAutoOpenedRun && !autoOpenedRunHovered)
+    }
 
     init(store: SessionStore, jobs: JobsStore = JobsStore()) {
         self.store = store
@@ -436,6 +440,7 @@ final class IslandModel {
         selectedSessionId = nil
         page = pages.contains(.jobs) ? .jobs : .all
         autoOpenedRunId = runId
+        autoOpenedRunHovered = false
         selectedRunId = runId
         isExpanded = true
     }
