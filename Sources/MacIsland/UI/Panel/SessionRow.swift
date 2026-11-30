@@ -12,17 +12,19 @@ struct SessionRow: View {
     var swipeOffset: CGFloat = 0
     let onFocus: () -> Void
     var onRemove: () -> Void = {}
+    /// CLI or Desktop, when other sources share the list.
+    var badge: String?
+    /// Background jobs started from this session, shown in its tree.
+    var jobs: [BackgroundJob] = []
+    var actions = TreeActions()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mainLine
             // Only the ones still working; finished subagents drop out of the list.
             let running = session.subagents.filter { $0.state == .running }
-            if !running.isEmpty {
-                SubagentList(subagents: running, now: now)
-                    .padding(.leading, 12 + 18 + 14)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 10)
+            if !running.isEmpty || !jobs.isEmpty {
+                TreeKids(subagents: running, jobs: jobs, now: now, actions: actions)
             }
         }
         .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(isHovered ? Crystal.rowHover : .clear))
@@ -83,9 +85,12 @@ struct SessionRow: View {
             }
             .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.projectName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .tracking(-0.15)
+                HStack(spacing: 7) {
+                    Text(session.projectName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .tracking(-0.15)
+                    if let badge { SourceBadge(text: badge) }
+                }
                 Text(action)
                     .font(.system(size: 13))
                     .foregroundStyle(actionColor)

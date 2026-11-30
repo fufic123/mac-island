@@ -44,7 +44,7 @@ struct PanelContent: View {
                     onReply: { onReply(selected.id, $0) }
                 )
             } else {
-                SessionsPanel(model: model, now: context.date, onFocus: onFocus)
+                PagedPanel(model: model, now: context.date, onFocus: onFocus)
             }
         }
     }

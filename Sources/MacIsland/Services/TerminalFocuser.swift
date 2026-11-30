@@ -34,6 +34,24 @@ enum TerminalFocuser {
         }
     }
 
+    /// Opens a background job (`claude --bg`) in a new Terminal window with `claude attach <id>`,
+    /// for a job whose session isn't open anywhere. The id comes from a folder name, so only the
+    /// short hex shape `claude --bg` prints is accepted, and it reaches AppleScript as an argument.
+    static func attach(jobId id: String) {
+        guard id.range(of: "^[0-9a-f]{6,16}$", options: .regularExpression) != nil else { return }
+        let script = """
+        on run argv
+        tell application "Terminal"
+            activate
+            do script "claude attach " & item 1 of argv
+        end tell
+        end run
+        """
+        runAppleScript(script, argument: id) { ok in
+            log.info("attach job in Terminal: \(ok ? "ok" : "failed", privacy: .public)")
+        }
+    }
+
     private static func termProgram(forBundle id: String) -> String? {
         switch id {
         case "com.apple.Terminal": "Apple_Terminal"

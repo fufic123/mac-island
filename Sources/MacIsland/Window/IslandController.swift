@@ -58,6 +58,11 @@ final class IslandController {
         self.hosting = hosting
         hoverTracker = HoverTracker(view: hosting) { [weak self] in self?.updateHover() }
         store.onSignal = { [weak self] in self?.showPeek(Peek($0)) }
+        model.openURL = { [weak self] url in
+            NSWorkspace.shared.open(url)
+            self?.dismissAfterAction()
+        }
+        model.openJob = { [weak self] in self?.openJob($0) }
 
         layout()
         panel.orderFrontRegardless()
@@ -115,6 +120,8 @@ final class IslandController {
                 store.refreshCosts()
                 store.discoverSubagents()
                 if Preferences.shared.discoverSessions { store.discoverSessions() }
+                let prefs = Preferences.shared
+                model.jobs.refresh(jobs: prefs.trackJobs, scheduled: prefs.trackScheduled, cowork: prefs.trackCowork)
                 store.save(to: Self.sessionsFile)
                 let limits = UsageLimits.load()
                 if limits != model.limits { model.limits = limits }
@@ -152,6 +159,20 @@ final class IslandController {
             height: size.height
         )
         panel.setFrame(frame, display: true)
+    }
+
+    // MARK: Jobs
+
+    /// A background job opens where it runs: its own session's terminal when the island knows it,
+    /// otherwise `claude attach` in a new Terminal window.
+    private func openJob(_ job: BackgroundJob) {
+        if let session = job.sessionId.flatMap({ store.sessions[$0] }) {
+            store.markSeen(sessionId: session.id)
+            TerminalFocuser.focus(session)
+        } else {
+            TerminalFocuser.attach(jobId: job.id)
+        }
+        dismissAfterAction()
     }
 
     // MARK: Reply

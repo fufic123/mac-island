@@ -78,14 +78,52 @@ struct Peek: Equatable {
     }
 }
 
+/// The open panel's pages, one per source; swiped with two fingers.
+enum PanelPage: String, CaseIterable, Identifiable {
+    case all, code, cowork, scheduled, jobs
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .code: "Code"
+        case .cowork: "Cowork"
+        case .scheduled: "Scheduled"
+        case .jobs: "Jobs"
+        }
+    }
+
+    /// Lists Code sessions, whose rows a swipe removes.
+    var listsSessions: Bool { self == .all || self == .code }
+}
+
 @MainActor
 @Observable
 final class IslandModel {
     let store: SessionStore
+    /// Background jobs, scheduled tasks and Cowork sessions.
+    let jobs: JobsStore
     var isExpanded = false {
-        // A row left open on Remove closes with the island, and so does the idle list.
-        didSet { if !isExpanded { closeSwipe(); showsIdle = false } }
+        // A row left open on Remove closes with the island, and so does the idle list; the next
+        // opening starts on All.
+        didSet {
+            if !isExpanded {
+                closeSwipe()
+                showsIdle = false
+                page = .all
+                pageDrag = 0
+                isPageDragging = false
+            }
+        }
     }
+    /// The page shown while the island is open.
+    var page: PanelPage = .all
+    /// How far two fingers have dragged the pages, following them (negative: towards the next).
+    var pageDrag: CGFloat = 0
+    var isPageDragging = false
+    /// Set by the controller: open a link (Claude Desktop, a PR) and fold the island.
+    @ObservationIgnored var openURL: ((URL) -> Void)?
+    /// Set by the controller: open a background job where it runs.
+    @ObservationIgnored var openJob: ((BackgroundJob) -> Void)?
     var peek: Peek?
     var notchWidth: CGFloat = NotchGeometry.fallbackSize.width
     var notchHeight: CGFloat = NotchGeometry.fallbackSize.height
@@ -152,8 +190,64 @@ final class IslandModel {
     /// The connect and jq screens stay open until answered, wherever the cursor goes.
     var isPinnedOpen: Bool { onboarding == .installJQ || onboarding == .connect }
 
-    init(store: SessionStore) {
+    init(store: SessionStore, jobs: JobsStore = JobsStore()) {
         self.store = store
+        self.jobs = jobs
+    }
+
+    // MARK: Pages
+
+    /// Pages with something on them; All always. Code only joins when other sources have
+    /// something, since alone it would repeat All.
+    var pages: [PanelPage] {
+        let now = Date()
+        var result: [PanelPage] = [.all]
+        let cowork = !jobs.coworkSessions(at: now).isEmpty
+        let scheduled = !jobs.tasks.isEmpty || !jobs.scheduledRuns.isEmpty
+        let background = !jobs.jobs.isEmpty
+        if hasSessions && (cowork || scheduled || background) { result.append(.code) }
+        if cowork { result.append(.cowork) }
+        if scheduled { result.append(.scheduled) }
+        if background { result.append(.jobs) }
+        return result
+    }
+
+    /// The page shown, or All once its own page has emptied.
+    var currentPage: PanelPage { pages.contains(page) ? page : .all }
+
+    /// Something on the page waits for the user.
+    func needsYou(on page: PanelPage) -> Bool {
+        let now = Date()
+        switch page {
+        case .all: return store.needsAttention || jobs.needsYou(at: now)
+        case .code: return store.needsAttention
+        case .cowork: return jobs.coworkSessions(at: now).contains { $0.status(at: now) == .needsYou }
+        case .scheduled: return jobs.scheduledRuns.contains { $0.status(at: now) == .needsYou }
+        case .jobs: return jobs.jobs.contains(where: \.needsYou)
+        }
+    }
+
+    /// Moves `by` pages along, staying within the ends.
+    func turnPage(by step: Int) {
+        let pages = pages
+        guard let i = pages.firstIndex(of: currentPage) else { return }
+        page = pages[min(max(i + step, 0), pages.count - 1)]
+    }
+
+    // MARK: Jobs
+
+    /// A blocked job's suggested reply goes out in one click only through the job's own Claude
+    /// Code session, when the island holds its waiting Stop hook (the same channel as typed
+    /// replies). Nothing else is a safe way to deliver it.
+    func replyChannel(for job: BackgroundJob) -> AgentSession? {
+        guard job.needsYou, job.suggestedReply != nil, let id = job.sessionId,
+              let session = store.sessions[id], session.canReply else { return nil }
+        return session
+    }
+
+    func sendSuggestedReply(_ job: BackgroundJob) {
+        guard let session = replyChannel(for: job), let text = job.suggestedReply else { return }
+        store.reply(sessionId: session.id, text: text)
     }
 
     enum Mode { case compact, peek, panel }
