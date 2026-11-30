@@ -140,7 +140,7 @@ public enum SessionLiveness {
     public static func verdict(for s: AgentSession, process: ProcessFacts?, record: ClaudeProcessRecord?,
                                supersededBy other: AgentSession? = nil, now: Date) -> Verdict {
         // Something is going on, or waits for the user: never drop that from under them.
-        let busy = s.status == .working || s.status.needsAttention
+        let busy = s.isBusy || s.status.needsAttention
         guard s.pid != nil else {
             if busy { return .live }
             // Claude Desktop opens its chat by link even without a pid.

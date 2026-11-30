@@ -49,7 +49,9 @@ struct SessionRow: View {
                     Glyph(symbol: "stop.circle", color: Crystal.tertiary, size: 17, weight: .medium)
                 } else {
                     // An unread finish keeps the amethyst glyph after Claude's idle prompt.
-                    StatusGlyph(status: session.isUnseen ? .done : session.status)
+                    // Subagents still at work after the turn: working, like the group it's under.
+                    StatusGlyph(status: session.hasRunningSubagents && !session.status.needsAttention ? .working
+                        : session.isUnseen ? .done : session.status)
                 }
             }
             .frame(width: 18)

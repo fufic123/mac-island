@@ -159,9 +159,19 @@ public struct AgentSession: Identifiable, Sendable, Codable {
         return seenAt.map { $0 < finishedAt } ?? true
     }
 
+    /// A subagent of the session is still at work. Background subagents keep going after the
+    /// session's own turn has ended (an orchestrating session waits on them between turns).
+    public var hasRunningSubagents: Bool { subagents.contains { $0.state == .running } }
+
+    /// Claude is working in the session: its own turn, or subagents it launched.
+    public var isBusy: Bool { status == .working || hasRunningSubagents }
+
     /// The group the session is listed under: a finished turn stays under "Finished" until it's
-    /// seen, even once Claude's idle prompt has turned it idle.
+    /// seen, even once Claude's idle prompt has turned it idle; a session whose subagents still
+    /// work is running, whatever its own turn did.
     public var displayGroup: SessionGroup {
+        if status.needsAttention { return .needsYou }
+        if isBusy { return .running }
         if isUnseen { return .finished }
         // A finished turn that has been read is as quiet as an idle one.
         if status == .done { return .idle }

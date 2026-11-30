@@ -83,7 +83,8 @@ public final class SessionStore {
     public var sorted: [AgentSession] { ListOrder.sessions(listed) }
 
     public var needsAttention: Bool { listed.contains { $0.status.needsAttention } }
-    public var isAnyWorking: Bool { listed.contains { $0.status == .working } }
+    /// Someone works: a turn under way, or subagents still running after their session's turn.
+    public var isAnyWorking: Bool { listed.contains(where: \.isBusy) }
 
     /// Requests answerable from the island, oldest first.
     public var pendingDecisions: [AgentSession] {
@@ -705,9 +706,20 @@ public final class SessionStore {
             if let desktopId, desktopId != s.desktopSessionId { sessions[id]?.desktopSessionId = desktopId }
         }
         for (id, s) in sessions {
-            guard let path = s.transcriptPath else { continue }
             var updated = s
-            for info in Transcript.subagents(sessionTranscript: path) {
+            let found = s.transcriptPath.map { Transcript.subagents(sessionTranscript: $0) } ?? []
+            // A subagent with no transcript to follow, and nothing from its session for as long as
+            // a running one would take to write, ended without a word (killed with its session):
+            // it mustn't keep the session working forever.
+            let followed = Set(found.map(\.id))
+            if now.timeIntervalSince(s.lastEventAt) > Self.subagentQuietLimit {
+                for i in updated.subagents.indices where updated.subagents[i].state == .running && !followed.contains(updated.subagents[i].id) {
+                    updated.subagents[i].state = .stopped
+                    updated.subagents[i].activity = nil
+                    updated.subagents[i].finishedAt = s.lastEventAt
+                }
+            }
+            for info in found {
                 let alive = !info.finished && !info.interrupted
                     && now.timeIntervalSince(info.modified) < Self.subagentQuietLimit
                 if let i = updated.subagents.firstIndex(where: { $0.id == info.id }) {
