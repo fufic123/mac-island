@@ -31,6 +31,8 @@ struct RunResponsePanel: View {
                 .buttonStyle(.plain)
                 .pointingHand()
                 .accessibilityLabel("Back to jobs")
+                .besideNotch(islandWidth: IslandModel.panelWidth, notchWidth: model.notchWidth,
+                             edgeInset: 20, alignment: .leading)
                 Spacer()
                 if let url = run.openURL {
                     Button { model.engageAutoOpenedRun(); model.openURL?(url) } label: {
@@ -73,6 +75,11 @@ struct RunResponsePanel: View {
 
             MeasuredScroll {
                 VStack(alignment: .leading, spacing: 0) {
+                    // The week as on the Jobs page, with this run's day lit.
+                    WeekStrip(tasks: model.jobs.recurringTasks, runs: model.jobs.recurringRuns, now: now,
+                              selected: run.createdAt ?? now)
+                        .padding(.top, 4)
+
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(task?.name ?? run.displayTitle)
                             .font(.system(size: 20, weight: .semibold))
@@ -80,7 +87,7 @@ struct RunResponsePanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                         SourceBadge(text: (task?.source ?? run.source).badge)
                     }
-                    .padding(.top, 16)
+                    .padding(.top, 14)
                     .padding(.bottom, 4)
 
                     Text(meta(task: task, duration: pinned))
