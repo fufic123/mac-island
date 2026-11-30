@@ -34,6 +34,32 @@ enum ScreenshotRenderer {
             }
         }
         Theme.design = saved
+        renderSettings(into: folder)
+    }
+
+    /// The Settings window's form, as it opens.
+    private static func renderSettings(into folder: URL) {
+        let host = NSHostingView(rootView: SettingsView(prefs: .shared, onReconnect: {}, onCheckForUpdates: {})
+            .environment(\.colorScheme, .dark))
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        for _ in 0..<4 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        defer { window.orderOut(nil) }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let url = folder.appendingPathComponent("settings.png")
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+            print("wrote \(url.path)")
+        }
     }
 
     private struct Shot {
@@ -120,6 +146,11 @@ enum ScreenshotRenderer {
         let jobsModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         jobsModel.page = .jobs
         shots.append(Shot(name: "feature-jobs", model: jobsModel))
+        // Upcoming unfolded.
+        let upcomingModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        upcomingModel.page = .jobs
+        upcomingModel.showsUpcoming = true
+        shots.append(Shot(name: "feature-jobs-upcoming", model: upcomingModel))
         // A run opened on its response, as the collapsed clock opens it.
         let responseModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         responseModel.page = .jobs

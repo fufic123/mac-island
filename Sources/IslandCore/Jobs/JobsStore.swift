@@ -229,6 +229,17 @@ public final class JobsStore {
         return scheduledRuns.filter { $0.scheduledTaskId.map(ids.contains) ?? false }
     }
 
+    /// The newest run of each job, newest first, at most `limit` of them: a job that ran three
+    /// times shows once. `runs` come newest first; a run without a job counts on its own.
+    public static func latestPerJob(_ runs: [DesktopSession], limit: Int) -> [DesktopSession] {
+        var seen = Set<String>()
+        var result: [DesktopSession] = []
+        for run in runs where result.count < limit {
+            if seen.insert(run.scheduledTaskId ?? "run:" + run.id).inserted { result.append(run) }
+        }
+        return result
+    }
+
     public func runs(of taskId: String) -> [DesktopSession] {
         scheduledRuns.filter { $0.scheduledTaskId == taskId }
     }

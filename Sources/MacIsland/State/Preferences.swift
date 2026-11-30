@@ -120,6 +120,30 @@ final class Preferences {
         didSet { defaults.set(openJobReports, forKey: "openJobReports") }
     }
 
+    /// The Jobs page's Upcoming list (the jobs' schedules), and whether it starts unfolded.
+    var showUpcoming: Bool {
+        didSet { defaults.set(showUpcoming, forKey: "showUpcoming") }
+    }
+
+    var upcomingExpanded: Bool {
+        didSet { defaults.set(upcomingExpanded, forKey: "upcomingExpanded") }
+    }
+
+    /// The Jobs page's Recent runs: the last run of each job, already read, up to this many.
+    var showRecentRuns: Bool {
+        didSet { defaults.set(showRecentRuns, forKey: "showRecentRuns") }
+    }
+
+    static let recentRunsRange = 1...10
+
+    var recentRunsCount: Int {
+        didSet {
+            let clamped = min(max(recentRunsCount, Self.recentRunsRange.lowerBound), Self.recentRunsRange.upperBound)
+            if clamped != recentRunsCount { recentRunsCount = clamped; return }
+            defaults.set(recentRunsCount, forKey: "recentRunsCount")
+        }
+    }
+
     /// Opens the app at login. Mirrors the login item's state; setting it registers or unregisters.
     var openAtLogin: Bool {
         didSet {
@@ -144,6 +168,11 @@ final class Preferences {
         trackCoworkScheduled = defaults.object(forKey: "trackCoworkScheduled") as? Bool ?? true
         trackCliCrons = defaults.object(forKey: "trackCliCrons") as? Bool ?? true
         openJobReports = defaults.object(forKey: "openJobReports") as? Bool ?? true
+        showUpcoming = defaults.object(forKey: "showUpcoming") as? Bool ?? true
+        upcomingExpanded = defaults.object(forKey: "upcomingExpanded") as? Bool ?? false
+        showRecentRuns = defaults.object(forKey: "showRecentRuns") as? Bool ?? true
+        let count = defaults.object(forKey: "recentRunsCount") as? Int ?? 3
+        recentRunsCount = min(max(count, Self.recentRunsRange.lowerBound), Self.recentRunsRange.upperBound)
         openAtLogin = LoginItem.isEnabled
     }
 }

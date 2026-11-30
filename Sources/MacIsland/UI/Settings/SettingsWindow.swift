@@ -29,7 +29,7 @@ final class SettingsWindowController {
     }
 }
 
-private struct SettingsView: View {
+struct SettingsView: View {
     let prefs: Preferences
     let onReconnect: () -> Void
     let onCheckForUpdates: () -> Void
@@ -84,6 +84,22 @@ private struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 Toggle("Open job reports automatically", isOn: Binding(get: { prefs.openJobReports }, set: { prefs.openJobReports = $0 }))
                 Text("When a run finishes, the island opens on its response and stays open until you close it. It counts as read once you click or scroll in it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Show upcoming jobs", isOn: Binding(get: { prefs.showUpcoming }, set: { prefs.showUpcoming = $0 }))
+                Toggle("Start with upcoming jobs expanded",
+                       isOn: Binding(get: { prefs.upcomingExpanded }, set: { prefs.upcomingExpanded = $0 }))
+                    .disabled(!prefs.showUpcoming)
+                Text("Upcoming lists every job's schedule on the Jobs page, folded into one row like idle sessions unless it starts expanded.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Show recent runs", isOn: Binding(get: { prefs.showRecentRuns }, set: { prefs.showRecentRuns = $0 }))
+                Stepper(value: Binding(get: { prefs.recentRunsCount }, set: { prefs.recentRunsCount = $0 }),
+                        in: Preferences.recentRunsRange) {
+                    LabeledContent("Recent runs to show", value: "\(prefs.recentRunsCount)")
+                }
+                .disabled(!prefs.showRecentRuns)
+                Text("Runs you've already read, the latest one of each job.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Claude Desktop scheduled tasks", isOn: Binding(get: { prefs.trackScheduled }, set: { prefs.trackScheduled = $0 }))

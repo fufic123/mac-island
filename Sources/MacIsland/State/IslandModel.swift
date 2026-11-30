@@ -210,8 +210,17 @@ final class IslandModel {
     }
     /// The collapsed "+N idle" row was opened.
     var showsIdle = false
-    /// The Jobs page's Upcoming list was opened; folded by default, kept until the app quits.
-    var showsUpcoming = false
+    /// The Jobs page's Upcoming list is open: as Settings say it starts, until folded or opened
+    /// by hand; that stays until the app quits or the setting changes.
+    var showsUpcoming: Bool {
+        get {
+            guard let upcomingToggled, upcomingToggled.setting == prefs.upcomingExpanded else { return prefs.upcomingExpanded }
+            return upcomingToggled.open
+        }
+        set { upcomingToggled = (prefs.upcomingExpanded, newValue) }
+    }
+
+    private var upcomingToggled: (setting: Bool, open: Bool)?
     /// The plan's usage limits as Claude Code last reported them; nil before the first report.
     var limits: UsageLimits?
     let prefs = Preferences.shared

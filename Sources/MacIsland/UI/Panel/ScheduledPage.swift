@@ -5,7 +5,7 @@ import IslandCore
 /// Code crons), each with a small badge for its source. A week strip of past results and upcoming
 /// runs always sits on top. Under it what needs the person: runs waiting for them, finished runs
 /// not opened yet, then what runs now; then what's next (folded by default, paused jobs dimmed),
-/// and the last few runs already read. One-off tasks are reminders, not jobs, and stay out.
+/// and the latest run already read of a few jobs, one each (both as set in Settings). One-off tasks are reminders, not jobs, and stay out.
 struct ScheduledPage: View {
     let model: IslandModel
     let now: Date
@@ -24,7 +24,9 @@ struct ScheduledPage: View {
         let upcoming = tasks.filter(\.enabled)
             .sorted { ($0.nextRun(after: now) ?? .distantFuture) < ($1.nextRun(after: now) ?? .distantFuture) }
         let paused = tasks.filter { !$0.enabled }
-        let recent = done.filter { !unreadKeys.contains("run:" + $0.id) }.prefix(5)
+        let prefs = model.prefs
+        // One line per job, its latest run already read.
+        let recent = JobsStore.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: prefs.recentRunsCount)
         VStack(alignment: .leading, spacing: 0) {
             WeekStrip(tasks: tasks, runs: runs, now: now)
                 .padding(.horizontal, 4)
@@ -41,57 +43,30 @@ struct ScheduledPage: View {
                 section("Running now", color: Crystal.emerald)
                 ForEach(running) { runRow($0) }
             }
-            if !upcoming.isEmpty || !paused.isEmpty {
-                upcomingHeader(count: upcoming.count + paused.count, next: upcoming.first?.nextRun(after: now))
+            if prefs.showUpcoming, !upcoming.isEmpty || !paused.isEmpty {
+                upcomingToggle(count: upcoming.count + paused.count, next: upcoming.first?.nextRun(after: now))
                 if model.showsUpcoming {
                     ForEach(upcoming) { taskRow($0) }
                     ForEach(paused) { taskRow($0).opacity(0.6) }
                 }
             }
-            if !recent.isEmpty {
+            if prefs.showRecentRuns, !recent.isEmpty {
                 section("Recent runs", color: Crystal.secondary)
-                ForEach(Array(recent)) { pastRow($0) }
+                ForEach(recent) { pastRow($0) }
             }
         }
     }
 
-    /// "Upcoming 4 · next 22:00 ⌄": folds the schedules away; the week strip already shows when
-    /// they run. Open or shut stays as left until the app quits.
-    private func upcomingHeader(count: Int, next: Date?) -> some View {
-        let hovered = model.hoveredSessionId == Self.upcomingToggleId
-        let open = model.showsUpcoming
-        return HStack(spacing: 7) {
-            Text("Upcoming")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(hovered ? Crystal.text : Crystal.secondary)
-            Text("\(count)")
-                .font(.system(size: 11, weight: .bold).monospacedDigit())
-                .foregroundStyle(Crystal.tertiary)
-            Spacer(minLength: 8)
-            if !open, let next {
-                Text("next \(Moment.when(next, now: now))")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(Crystal.tertiary)
-            }
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(hovered ? Crystal.secondary : Crystal.tertiary)
-                .rotationEffect(.degrees(open ? 180 : 0))
+    /// "5 upcoming jobs · next 22:00 ⌄": folds the schedules away, as idle sessions fold on the
+    /// other pages; the week strip already shows when they run. Starts as Settings say.
+    private func upcomingToggle(count: Int, next: Date?) -> some View {
+        FoldRow(model: model, id: Self.upcomingToggleId, symbol: "clock",
+                label: count == 1 ? "1 upcoming job" : "\(count) upcoming jobs",
+                openLabel: "Hide upcoming jobs",
+                detail: next.map { "next \(Moment.when($0, now: now))" },
+                isOpen: model.showsUpcoming) {
+            model.showsUpcoming.toggle()
         }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
-        .glassEdge(RoundedRectangle(cornerRadius: 10, style: .continuous), strength: 0.6, visible: hovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(Crystal.expand) { model.showsUpcoming.toggle() }
-        }
-        .pointingHand()
-        .reportsRowFrame(Self.upcomingToggleId)
-        .padding(.top, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("Upcoming, \(count) jobs, \(open ? "expanded" : "collapsed")")
     }
 
     private func section(_ title: String, color: Color) -> some View {

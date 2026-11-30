@@ -112,42 +112,13 @@ struct SessionsPanel: View {
     /// Row id the idle toggle reports for hover highlighting, alongside the session rows.
     static let idleToggleId = "__idle-toggle"
 
-    /// A full-width row under the list that opens or folds the quiet sessions; laid out like a
-    /// session row so it reads as part of the list and is as easy to hit.
+    /// A row under the list that opens or folds the quiet sessions.
     private func idleToggle(count: Int) -> some View {
-        let hovered = model.hoveredSessionId == Self.idleToggleId
-        return HStack(spacing: 14) {
-            Glyph(symbol: "moon.zzz", color: Crystal.tertiary, size: 15, weight: .medium)
-                .frame(width: 18)
-            Text(model.showsIdle ? "Hide idle sessions" : (count == 1 ? "1 idle session" : "\(count) idle sessions"))
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(hovered ? Crystal.text : Crystal.secondary)
-            Spacer(minLength: 8)
-            Image(systemName: model.showsIdle ? "chevron.up" : "chevron.down")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(hovered ? Crystal.secondary : Crystal.tertiary)
+        FoldRow(model: model, id: Self.idleToggleId, symbol: "moon.zzz",
+                label: count == 1 ? "1 idle session" : "\(count) idle sessions",
+                openLabel: "Hide idle sessions", isOpen: model.showsIdle) {
+            model.showsIdle.toggle()
         }
-        .padding(.horizontal, 12)
-        .frame(height: 48)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
-        .glassEdge(RoundedRectangle(cornerRadius: 14, style: .continuous), strength: 0.6, visible: hovered)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(Crystal.expand) { model.showsIdle.toggle() }
-        }
-        .pointingHand()
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: RowFramesKey.self,
-                    value: [Self.idleToggleId: geo.frame(in: .named(IslandModel.coordinateSpace))]
-                )
-            }
-        )
-        .overlay(alignment: .top) {
-            Rectangle().fill(Crystal.rowHover).frame(height: 1).padding(.horizontal, 12)
-        }
-        .padding(.top, 6)
     }
 
     /// Everything open is idle and idle sessions aren't listed.

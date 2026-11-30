@@ -384,6 +384,21 @@ func runJobChecks() {
           "a one-off task isn't a job")
     check(store.recurringRuns.count == 1, "runs of recurring tasks are the jobs' runs")
 
+    // Recent runs: the newest run of each job, newest first, up to a limit.
+    func recentRun(_ id: String, task: String?, ago: TimeInterval) -> DesktopSession {
+        var s = DesktopSession(id: id, source: .code)
+        s.scheduledTaskId = task
+        s.createdAt = now.addingTimeInterval(-ago)
+        return s
+    }
+    let history = [recentRun("a3", task: "a", ago: 10), recentRun("b2", task: "b", ago: 20), recentRun("a2", task: "a", ago: 30),
+                   recentRun("c1", task: "c", ago: 40), recentRun("a1", task: "a", ago: 50), recentRun("d1", task: "d", ago: 60)]
+    check(JobsStore.latestPerJob(history, limit: 3).map(\.id) == ["a3", "b2", "c1"], "recent runs are one per job, newest first, up to the limit")
+    check(JobsStore.latestPerJob(history, limit: 10).map(\.id) == ["a3", "b2", "c1", "d1"], "a limit above the jobs lists each job once")
+    check(JobsStore.latestPerJob(history, limit: 0).isEmpty, "a zero limit lists nothing")
+    check(JobsStore.latestPerJob([recentRun("x", task: nil, ago: 1), recentRun("y", task: nil, ago: 2)], limit: 3).count == 2,
+          "runs without a job aren't merged")
+
     // Claude Code's saved crons: recurring, unexpired ones only, from the projects it knows,
     // never looking into folders guarded by a privacy prompt.
     let project = fixtures.appendingPathComponent("cli/project").path
