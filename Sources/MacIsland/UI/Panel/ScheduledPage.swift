@@ -1,15 +1,17 @@
 import SwiftUI
 import IslandCore
 
-/// Claude Desktop's scheduled tasks: a week strip of past results and upcoming runs, then what
-/// runs now, what's next (paused tasks dimmed), and the last few runs.
+/// Jobs: recurring scheduled tasks from every source (Claude Desktop's Code tab, Cowork, Claude
+/// Code crons), each with a small badge for its source. A week strip of past results and
+/// upcoming runs, then what runs now, what's next (paused jobs dimmed), and the last few runs.
+/// One-off tasks are reminders, not jobs, and stay out.
 struct ScheduledPage: View {
     let model: IslandModel
     let now: Date
 
     var body: some View {
-        let tasks = model.jobs.tasks
-        let runs = model.jobs.scheduledRuns
+        let tasks = model.jobs.recurringTasks
+        let runs = model.jobs.recurringRuns
         let running = runs.filter { $0.status(at: now) == .running || $0.status(at: now) == .needsYou }
         let upcoming = tasks.filter(\.enabled)
             .sorted { ($0.nextRun(after: now) ?? .distantFuture) < ($1.nextRun(after: now) ?? .distantFuture) }
@@ -53,6 +55,7 @@ struct ScheduledPage: View {
         return ItemRow(
             id: id,
             title: task?.name ?? run.displayTitle,
+            badge: (task?.source ?? run.source).badge,
             subtitle: status == .needsYou ? "Waiting for you" : [task?.scheduleSummary, started].compactMap { $0 }.joined(separator: " · "),
             subtitleColor: status == .needsYou ? Crystal.amberText : Crystal.secondary,
             time: ScheduleFormat.duration(run, now: now),
@@ -71,6 +74,7 @@ struct ScheduledPage: View {
         return ItemRow(
             id: id,
             title: task.name,
+            badge: task.source.badge,
             richSubtitle: subtitle(task),
             time: task.enabled ? next.map { Moment.when($0, now: now) } ?? "—" : "off",
             timeColor: task.enabled ? Crystal.text : Crystal.tertiary,
@@ -80,8 +84,6 @@ struct ScheduledPage: View {
         ) {
             if !task.enabled {
                 Glyph(symbol: "pause", color: Crystal.tertiary, size: 15)
-            } else if task.cron == nil {
-                Glyph(symbol: "calendar", color: Crystal.secondary, size: 16, weight: .medium)
             } else {
                 Glyph(symbol: "clock", color: Crystal.secondary, size: 16, weight: .medium)
             }

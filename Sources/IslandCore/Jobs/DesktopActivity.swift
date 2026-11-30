@@ -1,8 +1,19 @@
 import Foundation
 
-/// Which part of Claude Desktop wrote a record: its Code tab (claude-code-sessions) or Cowork
-/// (local-agent-mode-sessions).
-public enum DesktopSource: String, Sendable { case code, cowork }
+/// Where a record comes from: Claude Desktop's Code tab (claude-code-sessions), Cowork
+/// (local-agent-mode-sessions), or a cron Claude Code saved in a project.
+public enum DesktopSource: String, Sendable, CaseIterable {
+    case code, cowork, cli
+
+    /// The short badge next to a job.
+    public var badge: String {
+        switch self {
+        case .code: "Desktop"
+        case .cowork: "Cowork"
+        case .cli: "CLI"
+        }
+    }
+}
 
 /// A scheduled task from Claude Desktop's scheduled-tasks.json.
 public struct ScheduledTask: Identifiable, Sendable, Equatable {
@@ -51,10 +62,13 @@ public struct ScheduledTask: Identifiable, Sendable, Equatable {
         return cronExpression ?? "No schedule"
     }
 
+    /// A job: a task that runs again and again. One-off tasks are reminders, not jobs.
+    public var isRecurring: Bool { cron != nil }
+
     /// Claude Desktop's page for the task: Cowork's at /scheduled-task, Code's at /epitaxy/scheduled
     /// (the routes its own notifications use).
     public var openURL: URL? {
-        guard id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil else { return nil }
+        guard source != .cli, id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil else { return nil }
         let path = source == .cowork ? "scheduled-task" : "epitaxy/scheduled"
         return URL(string: "claude://claude.ai/\(path)/\(id)")
     }
@@ -142,12 +156,15 @@ public final class DesktopActivityReader: @unchecked Sendable {
                  (base.appendingPathComponent("local-agent-mode-sessions"), .cowork)]
     }
 
-    public func read(now: Date = .now, tasks wantTasks: Bool = true, cowork wantCowork: Bool = true) -> DesktopSnapshot {
+    /// `tasks`: whose scheduled tasks (and their runs) to read; `cowork`: Cowork's own sessions.
+    public func read(now: Date = .now, tasks sources: Set<DesktopSource> = [.code, .cowork],
+                     cowork wantCowork: Bool = true) -> DesktopSnapshot {
         lock.lock()
         defer { lock.unlock() }
         var snapshot = DesktopSnapshot()
         let fm = FileManager.default
         for (root, source) in roots {
+            let wantTasks = sources.contains(source)
             // <root>/<account>/<org>/… two levels down; deeper folders are the app's own stores.
             for account in Self.children(root) where account.lastPathComponent != "skills-plugin" {
                 for org in Self.children(account) {

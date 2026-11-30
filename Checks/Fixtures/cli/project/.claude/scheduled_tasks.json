@@ -1,0 +1,40 @@
+{
+  "tasks": [
+    {
+      "id": "a1b2c3d4",
+      "cron": "*/30 * * * *",
+      "prompt": "Check CI for flaky tests\nand open an issue for each",
+      "createdAt": 1795867200000,
+      "recurring": true,
+      "lastFiredAt": 1796038800000
+    },
+    {
+      "id": "e5f6a7b8",
+      "cron": "0 9 * * 1-5",
+      "prompt": "Summarise yesterday's merged PRs",
+      "createdAt": 1795262400000,
+      "recurring": true
+    },
+    {
+      "id": "c9d0e1f2",
+      "cron": "0 18 * * 5",
+      "prompt": "Weekly dependency report",
+      "createdAt": 1792584000000,
+      "recurring": true,
+      "permanent": true
+    },
+    {
+      "id": "0a1b2c3d",
+      "cron": "30 14 2 12 *",
+      "prompt": "Remind me to ship the release",
+      "createdAt": 1795953600000
+    },
+    {
+      "id": "4e5f6a7b",
+      "cron": "not a cron",
+      "prompt": "Broken",
+      "createdAt": 1795953600000,
+      "recurring": true
+    }
+  ]
+}

@@ -79,16 +79,30 @@ private struct SettingsView: View {
             }
 
             Section("Claude jobs") {
-                Toggle("Background jobs", isOn: Binding(get: { prefs.trackJobs }, set: { prefs.trackJobs = $0 }))
-                Text("Jobs started with claude --bg, nested under the session they came from, with what they need and the PRs they opened.")
+                Text("Jobs are scheduled tasks that repeat, from any of these sources. They fill the Jobs page and the clock badges on the collapsed island; one-off tasks are left out.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Scheduled tasks", isOn: Binding(get: { prefs.trackScheduled }, set: { prefs.trackScheduled = $0 }))
-                Text("Claude Desktop's scheduled tasks: runs in progress, what's next, and how recent runs went.")
+                Toggle("Claude Desktop scheduled tasks", isOn: Binding(get: { prefs.trackScheduled }, set: { prefs.trackScheduled = $0 }))
+                Text("Scheduled tasks in Claude Desktop's Code tab, with their runs.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("Cowork", isOn: Binding(get: { prefs.trackCowork }, set: { prefs.trackCowork = $0 }))
-                Text("Cowork tasks in Claude Desktop; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
+                Toggle("Cowork scheduled tasks", isOn: Binding(get: { prefs.trackCoworkScheduled }, set: { prefs.trackCoworkScheduled = $0 }))
+                Text("Scheduled tasks in Cowork, with their runs.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Claude Code crons", isOn: Binding(get: { prefs.trackCliCrons }, set: { prefs.trackCliCrons = $0 }))
+                Text("Recurring crons Claude Code saved in a project's .claude/scheduled_tasks.json. Crons kept only for one session can't be seen from outside it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("More Claude work") {
+                Toggle("Show background agent jobs in the tree", isOn: Binding(get: { prefs.trackJobs }, set: { prefs.trackJobs = $0 }))
+                Text("Jobs started with claude --bg, nested under the session they came from (or under No parent), with what they need and the PRs they opened.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Cowork sessions", isOn: Binding(get: { prefs.trackCowork }, set: { prefs.trackCowork = $0 }))
+                Text("Cowork tasks in Claude Desktop, on their own page; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

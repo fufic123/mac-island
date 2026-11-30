@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// Claude work beyond the Code sessions: background jobs, Claude Desktop's scheduled tasks and
-/// their runs, and Cowork sessions. Read from files on this Mac off the main thread, every few
+/// Claude work beyond the Code sessions: background agent jobs (shown in the tree), scheduled
+/// tasks from Claude Desktop, Cowork and Claude Code with their runs (the recurring ones are
+/// "jobs"), and Cowork sessions. Read from files on this Mac off the main thread, every few
 /// seconds; nothing here needs a permission prompt.
 @MainActor
 @Observable
@@ -12,7 +13,7 @@ public final class JobsStore {
     /// Cowork sessions and scheduled runs.
     public private(set) var desktop: [DesktopSession] = []
 
-    /// When the person last looked at each job ("job:<id>", "cowork:<id>", "run:<id>"), like
+    /// When the person last looked at each item ("job:<id>", "cowork:<id>", "run:<id>"), like
     /// AgentSession.seenAt: a job that finished after that is unread.
     public private(set) var seenAt: [String: Date] = [:]
     /// Jobs seen running or blocked; one that finishes without ever being seen busy finished
@@ -21,6 +22,7 @@ public final class JobsStore {
     @ObservationIgnored private var lastSaved: Data?
 
     @ObservationIgnored private let reader: DesktopActivityReader
+    @ObservationIgnored private let crons: ClaudeCodeCronReader
     @ObservationIgnored private let jobsRoot: URL
     @ObservationIgnored private var running = false
     @ObservationIgnored private var checkedAt: Date = .distantPast
@@ -28,20 +30,25 @@ public final class JobsStore {
     /// Cowork sessions older than this (and not waiting for the person) are left out.
     public static let coworkWindow: TimeInterval = 24 * 3600
 
-    public init(jobsRoot: URL = BackgroundJobs.root, desktopBase: URL = DesktopActivityReader.base) {
+    public init(jobsRoot: URL = BackgroundJobs.root, desktopBase: URL = DesktopActivityReader.base,
+                cronConfig: URL = ClaudeCodeCronReader.config) {
         self.jobsRoot = jobsRoot
         reader = DesktopActivityReader(base: desktopBase)
+        crons = ClaudeCodeCronReader(config: cronConfig)
     }
 
-    /// Re-reads the sources that are switched on, at most every 5 seconds.
-    public func refresh(jobs wantJobs: Bool, scheduled: Bool, cowork: Bool, now: Date = .now) {
+    /// Re-reads the sources that are switched on, at most every 5 seconds: background agent
+    /// jobs, the scheduled tasks of each source, and Cowork's own sessions.
+    public func refresh(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, now: Date = .now) {
         guard !running, now.timeIntervalSince(checkedAt) > 5 else { return }
         checkedAt = now
         running = true
-        let reader = reader, root = jobsRoot
+        let reader = reader, crons = crons, root = jobsRoot
         Task.detached(priority: .utility) {
-            let jobs = wantJobs ? BackgroundJobs.read(root: root) : []
-            let snapshot = scheduled || cowork ? reader.read(tasks: scheduled, cowork: cowork) : DesktopSnapshot()
+            let jobs = backgroundJobs ? BackgroundJobs.read(root: root) : []
+            let desktop = scheduled.subtracting([.cli])
+            var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
+            if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
             await MainActor.run {
                 self.running = false
                 self.load(jobs: jobs, snapshot: snapshot)
@@ -78,32 +85,26 @@ public final class JobsStore {
         public let needsYou: Bool
     }
 
-    /// Background jobs, Cowork sessions and scheduled runs.
+    /// Runs of recurring scheduled tasks: the only things the collapsed jobs badges count.
+    /// Background agent jobs, Cowork sessions and one-off tasks aren't jobs.
     public func items(at now: Date) -> [Item] {
-        var result = jobs.map { job in
-            Item(key: "job:\(job.id)", finished: job.state == .done || job.state == .stopped,
-                 finishedAt: job.updatedAt ?? job.createdAt ?? .distantPast, needsYou: job.needsYou)
-        }
-        for s in coworkSessions(at: now) + scheduledRuns {
+        recurringRuns.map { s in
             let status = s.status(at: now)
-            result.append(Item(key: (s.scheduledTaskId == nil ? "cowork:" : "run:") + s.id,
-                               finished: status == .finished || status == .stopped,
-                               finishedAt: s.lastActivityAt ?? s.createdAt ?? .distantPast, needsYou: status == .needsYou))
+            return Item(key: "run:" + s.id, finished: status == .finished || status == .stopped,
+                        finishedAt: s.lastActivityAt ?? s.createdAt ?? .distantPast, needsYou: status == .needsYou)
         }
-        return result
     }
 
     public func isUnseen(_ item: Item) -> Bool {
         item.finished && (seenAt[item.key].map { $0 < item.finishedAt } ?? true)
     }
 
-    /// The collapsed island's jobs badge: how many are running or blocked plus finished ones
-    /// not yet read, whether any needs you, and how many are unread.
-    public func badge(at now: Date) -> (count: Int, needsYou: Bool, unread: Int) {
+    /// The collapsed island's jobs badges: how many recurring jobs there are, whether a run
+    /// needs you, how many finished runs haven't been opened, and whether a run is under way.
+    public func badge(at now: Date) -> (count: Int, needsYou: Bool, unread: Int, running: Bool) {
         let items = items(at: now)
-        let unread = items.filter(isUnseen).count
-        let active = items.filter { !$0.finished }.count
-        return (active + unread, items.contains(where: \.needsYou), unread)
+        return (recurringTasks.count, items.contains(where: \.needsYou), items.filter(isUnseen).count,
+                items.contains { !$0.finished && !$0.needsYou })
     }
 
     /// The finished job that has waited longest to be read.
@@ -149,6 +150,15 @@ public final class JobsStore {
     public var scheduledRuns: [DesktopSession] {
         desktop.filter { $0.scheduledTaskId != nil }
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    }
+
+    /// Jobs: the scheduled tasks that repeat, from every source.
+    public var recurringTasks: [ScheduledTask] { tasks.filter(\.isRecurring) }
+
+    /// Runs of the recurring tasks, newest first.
+    public var recurringRuns: [DesktopSession] {
+        let ids = Set(recurringTasks.map(\.id))
+        return scheduledRuns.filter { $0.scheduledTaskId.map(ids.contains) ?? false }
     }
 
     public func runs(of taskId: String) -> [DesktopSession] {

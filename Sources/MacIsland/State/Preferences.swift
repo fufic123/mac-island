@@ -1,4 +1,5 @@
 import Foundation
+import IslandCore
 import Observation
 
 /// What to do with sessions where nothing is happening (Claude finished and you've seen it, or
@@ -79,15 +80,35 @@ final class Preferences {
         didSet { defaults.set(discoverSessions, forKey: "discoverSessions") }
     }
 
-    /// Claude work beyond Code sessions, each source on its own switch: background jobs
-    /// (`claude --bg`), Claude Desktop's scheduled tasks, and Cowork sessions.
+    /// Background agent jobs (`claude --bg`), shown in the tree under their session.
     var trackJobs: Bool {
         didSet { defaults.set(trackJobs, forKey: "trackJobs") }
     }
 
+    /// Jobs (recurring scheduled tasks), one switch per source: Claude Desktop's Code tab,
+    /// Cowork, and Claude Code's saved crons.
     var trackScheduled: Bool {
         didSet { defaults.set(trackScheduled, forKey: "trackScheduled") }
     }
+
+    var trackCoworkScheduled: Bool {
+        didSet { defaults.set(trackCoworkScheduled, forKey: "trackCoworkScheduled") }
+    }
+
+    var trackCliCrons: Bool {
+        didSet { defaults.set(trackCliCrons, forKey: "trackCliCrons") }
+    }
+
+    /// The scheduled sources switched on.
+    var scheduledSources: Set<DesktopSource> {
+        var result: Set<DesktopSource> = []
+        if trackScheduled { result.insert(.code) }
+        if trackCoworkScheduled { result.insert(.cowork) }
+        if trackCliCrons { result.insert(.cli) }
+        return result
+    }
+
+    /// Cowork's own sessions, on the Cowork page.
 
     var trackCowork: Bool {
         didSet { defaults.set(trackCowork, forKey: "trackCowork") }
@@ -114,6 +135,8 @@ final class Preferences {
         trackJobs = defaults.object(forKey: "trackJobs") as? Bool ?? true
         trackScheduled = defaults.object(forKey: "trackScheduled") as? Bool ?? true
         trackCowork = defaults.object(forKey: "trackCowork") as? Bool ?? true
+        trackCoworkScheduled = defaults.object(forKey: "trackCoworkScheduled") as? Bool ?? true
+        trackCliCrons = defaults.object(forKey: "trackCliCrons") as? Bool ?? true
         openAtLogin = LoginItem.isEnabled
     }
 }

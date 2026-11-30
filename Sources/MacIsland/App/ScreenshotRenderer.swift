@@ -100,21 +100,19 @@ enum ScreenshotRenderer {
                                     summary: "Rewrote the install guide and fixed 4 broken links."))
         shots.append(Shot(name: "feature-done", model: doneModel))
 
-        // Claude work beyond Code: the tree on All, the Scheduled page, the Cowork page with the
-        // next one peeking in.
+        // Claude work beyond Code: the tree on All (background agent jobs under their session),
+        // the Cowork page, the Jobs page.
         let tree = treeStore()
         shots.append(Shot(name: "feature-tree", model: expanded(tree, jobs: demoJobs())))
-        let scheduledModel = expanded(demoStore(), jobs: demoJobs())
-        scheduledModel.page = .scheduled
-        shots.append(Shot(name: "feature-scheduled", model: scheduledModel))
         let coworkModel = expanded(demoStore(), jobs: demoJobs())
         coworkModel.page = .cowork
         shots.append(Shot(name: "feature-pages", model: coworkModel))
-        // The collapsed island's jobs badge: none, two running, one finished unread (two frames of
-        // its blink), one blocked.
-        for (name, jobs, level) in [("none", badgeJobs(running: 0), 1.0), ("running", badgeJobs(running: 2), 1),
-                                    ("unread-dim", badgeJobs(finishedUnread: true), 0), ("unread-bright", badgeJobs(finishedUnread: true), 1),
-                                    ("blocked", badgeJobs(running: 1, blocked: true), 1)] {
+        // The collapsed island's jobs badges: no jobs, two runs under way, one run needing you,
+        // two unread runs (two frames of the blink), twelve unread.
+        for (name, jobs, level) in [("none", badgeJobs(), 1.0), ("running", badgeJobs(running: 2), 1),
+                                    ("blocked", badgeJobs(blocked: true), 1),
+                                    ("unread-dim", badgeJobs(unread: 2), 0), ("unread-bright", badgeJobs(unread: 2), 1),
+                                    ("unread-12", badgeJobs(unread: 12), 1)] {
             let model = IslandModel(store: demoStore(), jobs: jobs)
             model.staticBlinkLevel = level
             shots.append(Shot(name: "compact-jobs-\(name)", model: model))
@@ -126,31 +124,44 @@ enum ScreenshotRenderer {
         return shots
     }
 
-    /// Jobs for the collapsed badge.
-    private static func badgeJobs(running: Int = 0, finishedUnread: Bool = false, blocked: Bool = false) -> JobsStore {
+    /// Recurring jobs and runs for the collapsed badges. A background agent job rides along in
+    /// every state to show it never counts.
+    private static func badgeJobs(running: Int = 0, unread: Int = 0, blocked: Bool = false) -> JobsStore {
         let store = JobsStore(jobsRoot: URL(fileURLWithPath: "/nonexistent"), desktopBase: URL(fileURLWithPath: "/nonexistent"))
-        var jobs = (0..<running).map { i -> BackgroundJob in
-            var job = BackgroundJob(id: "r\(i)")
-            job.createdAt = now.addingTimeInterval(-300)
-            job.updatedAt = now.addingTimeInterval(-10)
-            return job
+        var background = BackgroundJob(id: "bg000001")
+        background.state = .blocked
+        background.updatedAt = now.addingTimeInterval(-60)
+        let any = running + unread > 0 || blocked
+        var task = ScheduledTask(id: "nightly", name: "Nightly changelog", source: .code)
+        task.cron = CronSchedule("0 22 * * *")
+        func run(_ i: Int, _ prefix: String) -> DesktopSession {
+            var s = DesktopSession(id: "local_\(prefix)\(String(format: "%07d", i))-0000-4000-8000-000000000000", source: .code)
+            s.scheduledTaskId = task.id
+            s.createdAt = now.addingTimeInterval(-600)
+            s.lastActivityAt = now.addingTimeInterval(-2)
+            s.lastTurnEdgeAt = now.addingTimeInterval(-600)
+            s.completedTurns = 0
+            return s
         }
+        var runs = (0..<running).map { run($0, "r") }
         if blocked {
-            var job = BackgroundJob(id: "b0")
-            job.state = .blocked
-            job.updatedAt = now.addingTimeInterval(-60)
-            jobs.append(job)
+            var s = run(0, "b")
+            s.needsInput = true
+            runs.append(s)
         }
-        if finishedUnread {
-            // Seen running first, then finished: unread.
-            var job = BackgroundJob(id: "f0")
-            job.updatedAt = now.addingTimeInterval(-120)
-            store.load(jobs: jobs + [job], snapshot: DesktopSnapshot(), now: now.addingTimeInterval(-60))
-            job.state = .done
-            job.updatedAt = now.addingTimeInterval(-30)
-            jobs.append(job)
+        // Seen running first, then finished: unread.
+        var finishing = (0..<unread).map { run($0, "f") }
+        let tasks = any ? [task] : []
+        if unread > 0 {
+            store.load(jobs: [background], snapshot: DesktopSnapshot(tasks: tasks, sessions: runs + finishing),
+                       now: now.addingTimeInterval(-60))
+            for i in finishing.indices {
+                finishing[i].completedTurns = 1
+                finishing[i].lastTurnEdgeAt = now.addingTimeInterval(-30)
+                finishing[i].lastActivityAt = now.addingTimeInterval(-30)
+            }
         }
-        store.load(jobs: jobs, snapshot: DesktopSnapshot(), now: now)
+        store.load(jobs: [background], snapshot: DesktopSnapshot(tasks: tasks, sessions: runs + finishing), now: now)
         return store
     }
 
@@ -250,9 +261,13 @@ enum ScreenshotRenderer {
         backup.cron = CronSchedule("0 9 * * 0")
         backup.enabled = false
         backup.lastRunAt = cal.date(byAdding: .day, value: -22, to: today)
+        var flakes = ScheduledTask(id: "/Users/me/api#3f9a1c2e", name: "Check CI for flaky tests", source: .cli)
+        flakes.cronExpression = "0 */2 * * *"
+        flakes.cron = CronSchedule("0 */2 * * *")
+        flakes.lastRunAt = cal.date(byAdding: .minute, value: -50, to: now)
 
         let store = JobsStore(jobsRoot: URL(fileURLWithPath: "/nonexistent"), desktopBase: URL(fileURLWithPath: "/nonexistent"))
-        store.load(jobs: [notes, bump, cache], snapshot: DesktopSnapshot(tasks: [audit, changelog, triage, quarterly, backup],
+        store.load(jobs: [notes, bump, cache], snapshot: DesktopSnapshot(tasks: [audit, changelog, triage, quarterly, backup, flakes],
                                                                          sessions: runs))
         return store
     }

@@ -107,10 +107,10 @@ extension ItemRow where Kids == EmptyView {
                   glyph: glyph, kids: { EmptyView() })
     }
 
-    init(id: String, title: String, titleColor: Color = Crystal.text, richSubtitle: Text, time: String,
+    init(id: String, title: String, titleColor: Color = Crystal.text, badge: String? = nil, richSubtitle: Text, time: String,
          timeColor: Color = Crystal.text, height: CGFloat = 52, isHovered: Bool, onTap: @escaping () -> Void,
          @ViewBuilder glyph: () -> Glyph) {
-        self.init(id: id, title: title, titleColor: titleColor, richSubtitle: richSubtitle, time: time, timeColor: timeColor,
+        self.init(id: id, title: title, titleColor: titleColor, badge: badge, richSubtitle: richSubtitle, time: time, timeColor: timeColor,
                   height: height, isHovered: isHovered, onTap: onTap, glyph: glyph, kids: { EmptyView() })
     }
 }

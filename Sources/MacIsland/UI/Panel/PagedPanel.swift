@@ -1,7 +1,7 @@
 import SwiftUI
 import IslandCore
 
-/// The open island's list: one page per source (All, Code, Cowork, Scheduled, Jobs), side by
+/// The open island's list: one page per source (All, Code, Cowork, Jobs), side by
 /// side. Two fingers swipe between them (see IslandController+Swipe); the next page peeks in at
 /// the edge, and dots at the bottom show where you are and turn amber where something needs you.
 struct PagedPanel: View {
@@ -111,8 +111,8 @@ struct PagedPanel: View {
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Crystal.rowHover))
             Spacer()
-            if page == .scheduled {
-                let paused = model.jobs.tasks.filter { !$0.enabled }.count
+            if page == .jobs {
+                let paused = model.jobs.recurringTasks.filter { !$0.enabled }.count
                 if paused > 0 {
                     Text("\(paused) paused").font(.system(size: 12)).foregroundStyle(Crystal.tertiary)
                 }
@@ -127,8 +127,7 @@ struct PagedPanel: View {
         switch page {
         case .all, .code: model.store.sessions.count
         case .cowork: model.jobs.coworkSessions(at: now).count
-        case .scheduled: model.jobs.tasks.count
-        case .jobs: model.jobs.jobs.count
+        case .jobs: model.jobs.recurringTasks.count
         }
     }
 
@@ -141,26 +140,9 @@ struct PagedPanel: View {
             VStack(spacing: 0) {
                 ForEach(model.jobs.coworkSessions(at: now)) { CoworkRow(model: model, session: $0, now: now) }
             }
-        case .scheduled:
-            ScheduledPage(model: model, now: now)
         case .jobs:
-            VStack(spacing: 0) {
-                ForEach(model.jobs.jobs.sorted { Self.jobOrder($0, $1) }) { JobRow(model: model, job: $0, now: now) }
-            }
+            ScheduledPage(model: model, now: now)
         }
-    }
-
-    private static func jobOrder(_ a: BackgroundJob, _ b: BackgroundJob) -> Bool {
-        func rank(_ j: BackgroundJob) -> Int {
-            switch j.state {
-            case .blocked: 0
-            case .working: 1
-            case .done: 2
-            case .stopped: 3
-            }
-        }
-        if rank(a) != rank(b) { return rank(a) < rank(b) }
-        return (a.updatedAt ?? .distantPast) > (b.updatedAt ?? .distantPast)
     }
 
     private func dots(pages: [PanelPage], index: Int) -> some View {
@@ -191,7 +173,7 @@ struct PagedPanel: View {
 
     private static var idleDot: Color { Theme.isGlass ? .white.opacity(0.28) : Color(hex: 0x48484A) }
 
-    /// "‹ Code · swipe · Scheduled ›".
+    /// "‹ Code · swipe · Jobs ›".
     private func hint(pages: [PanelPage], index: Int) -> String {
         let back = index > 0 ? "‹ \(pages[index - 1].title) · " : ""
         let next = index < pages.count - 1 ? " · \(pages[index + 1].title) ›" : ""

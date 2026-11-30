@@ -80,14 +80,13 @@ struct Peek: Equatable {
 
 /// The open panel's pages, one per source; swiped with two fingers.
 enum PanelPage: String, CaseIterable, Identifiable {
-    case all, code, cowork, scheduled, jobs
+    case all, code, cowork, jobs
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: "All"
         case .code: "Code"
         case .cowork: "Cowork"
-        case .scheduled: "Scheduled"
         case .jobs: "Jobs"
         }
     }
@@ -203,12 +202,12 @@ final class IslandModel {
         let now = Date()
         var result: [PanelPage] = [.all]
         let cowork = !jobs.coworkSessions(at: now).isEmpty
-        let scheduled = !jobs.tasks.isEmpty || !jobs.scheduledRuns.isEmpty
-        let background = !jobs.jobs.isEmpty
-        if hasSessions && (cowork || scheduled || background) { result.append(.code) }
+        // Jobs: recurring scheduled tasks from any source. Background agent jobs stay in the
+        // tree, under their session.
+        let scheduled = !jobs.recurringTasks.isEmpty
+        if hasSessions && (cowork || scheduled) { result.append(.code) }
         if cowork { result.append(.cowork) }
-        if scheduled { result.append(.scheduled) }
-        if background { result.append(.jobs) }
+        if scheduled { result.append(.jobs) }
         return result
     }
 
@@ -222,8 +221,7 @@ final class IslandModel {
         case .all: return store.needsAttention || jobs.needsYou(at: now)
         case .code: return store.needsAttention
         case .cowork: return jobs.coworkSessions(at: now).contains { $0.status(at: now) == .needsYou }
-        case .scheduled: return jobs.scheduledRuns.contains { $0.status(at: now) == .needsYou }
-        case .jobs: return jobs.jobs.contains(where: \.needsYou)
+        case .jobs: return jobs.recurringRuns.contains { $0.status(at: now) == .needsYou }
         }
     }
 
@@ -306,36 +304,30 @@ final class IslandModel {
     /// Width one outer status dot adds on its side.
     var compactDotRoom: CGFloat { compactBadgeDiameter + Self.compactDotGap }
 
-    /// Left outer dot of the collapsed island: amber while anything waits for the user, otherwise
-    /// emerald while anything runs; nil hides it.
-    var liveDot: Gem? {
-        guard showsBar else { return nil }
-        if store.needsAttention { return .amber }
-        if store.isAnyWorking { return .emerald }
-        return nil
-    }
+    /// Recurring jobs and their runs as the collapsed badges see them.
+    var jobsBadge: (count: Int, needsYou: Bool, unread: Int, running: Bool) { jobs.badge(at: clock) }
 
-    /// Right outer slot of the collapsed island: the jobs badge (background jobs, Cowork sessions,
-    /// scheduled runs). Counts what runs or waits plus finished jobs not yet read; hidden at 0.
-    var jobsBadge: (count: Int, needsYou: Bool, unread: Int) { jobs.badge(at: clock) }
-
-    /// Amber while a job needs you (steady), amethyst blinking while one is unread, else running.
-    var jobsBadgeGem: Gem? {
+    /// Left outer slot: a clock while there are recurring jobs. Amber when a run needs you,
+    /// emerald while a run is under way, neutral otherwise; nil hides it.
+    var jobsClockGem: Gem? {
         let badge = jobsBadge
         guard badge.count > 0 else { return nil }
         if badge.needsYou { return .amber }
-        return badge.unread > 0 ? .amethyst : .emerald
+        return badge.running ? .emerald : .obsidian
     }
 
-    /// Frozen brightness of the badge's blink, for the screenshot renderer (layer animations
-    /// don't show in an offscreen capture).
+    /// Right outer slot: how many finished runs haven't been opened; hidden at 0.
+    var unreadJobs: Int { jobsBadge.unread }
+
+    /// Frozen brightness of the unread badge's blink, for the screenshot renderer (layer
+    /// animations don't show in an offscreen capture).
     @ObservationIgnored var staticBlinkLevel: Double = 1
 
-    /// Collapsed, the part of each outer dot slot to leave out of hover and clicks while its dot
+    /// Collapsed, the part of each outer slot to leave out of hover and clicks while its badge
     /// is hidden, so empty menu bar beside the island keeps working.
     var compactHitInsets: (leading: CGFloat, trailing: CGFloat) {
         guard mode == .compact, showsBar else { return (0, 0) }
-        return (liveDot == nil ? compactDotRoom : 0, jobsBadge.count == 0 ? compactDotRoom : 0)
+        return (jobsClockGem == nil ? compactDotRoom : 0, unreadJobs == 0 ? compactDotRoom : 0)
     }
 
     /// Opens the island on the list, as hovering does.
@@ -344,21 +336,18 @@ final class IslandModel {
         isExpanded = true
     }
 
-    /// Opens the island from the jobs badge: on the Jobs page, or else on the page of the job
-    /// that has waited longest to be read.
-    func openFromJobsBadge() {
+    /// From the clock: the Jobs page.
+    func openJobs() {
         peek = nil
         selectedSessionId = nil
         isExpanded = true
-        page = jobsBadgePage
+        page = pages.contains(.jobs) ? .jobs : .all
     }
 
-    var jobsBadgePage: PanelPage {
-        if pages.contains(.jobs) { return .jobs }
-        let key = jobs.oldestUnread(at: clock)?.key ?? ""
-        if key.hasPrefix("cowork:") { return .cowork }
-        if key.hasPrefix("run:") { return .scheduled }
-        return pages.contains(.cowork) ? .cowork : pages.contains(.scheduled) ? .scheduled : .all
+    /// From the unread badge: the Jobs page, whose Recent runs hold the finished run that has
+    /// waited longest to be opened.
+    func openOldestUnreadJob() {
+        openJobs()
     }
 
     var peekSize: CGSize {

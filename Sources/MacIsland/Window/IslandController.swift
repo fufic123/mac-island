@@ -125,7 +125,7 @@ final class IslandController {
                 store.discoverSubagents()
                 if Preferences.shared.discoverSessions { store.discoverSessions() }
                 let prefs = Preferences.shared
-                model.jobs.refresh(jobs: prefs.trackJobs, scheduled: prefs.trackScheduled, cowork: prefs.trackCowork)
+                model.jobs.refresh(backgroundJobs: prefs.trackJobs, scheduled: prefs.scheduledSources, cowork: prefs.trackCowork)
                 store.save(to: Self.sessionsFile)
                 model.jobs.save(to: Self.jobsSeenFile)
                 let limits = UsageLimits.load()
@@ -267,9 +267,9 @@ final class IslandController {
         )
     }
 
-    /// The cursor is over the collapsed island's jobs badge, or the slop beyond it.
-    private func isOverJobsBadge(_ mouse: NSPoint) -> Bool {
-        guard let geometry, model.mode == .compact, model.jobsBadge.count > 0 else { return false }
+    /// The cursor is over the collapsed island's unread jobs badge, or the slop beyond it.
+    private func isOverUnreadJobs(_ mouse: NSPoint) -> Bool {
+        guard let geometry, model.mode == .compact, model.unreadJobs > 0 else { return false }
         return mouse.x > geometry.screenFrame.midX + model.compactBaseWidth / 2
     }
 
@@ -321,10 +321,11 @@ final class IslandController {
                     let mouse = NSEvent.mouseLocation
                     guard !self.model.isExpanded, let rect = self.hoverRect(), rect.contains(mouse) else { return }
                     self.peekWork?.cancel()
-                    // Hovering the jobs badge opens the jobs, as a click on it would (it would land
-                    // after the dwell). Hovering a "Done" peek opens that session's last message and reply.
-                    if self.isOverJobsBadge(mouse) {
-                        self.model.openFromJobsBadge()
+                    // Hovering the unread jobs badge opens the oldest unread job, as a click on it would
+                    // (it would land after the dwell). Hovering a "Done" peek opens that session's
+                    // last message and reply.
+                    if self.isOverUnreadJobs(mouse) {
+                        self.model.openOldestUnreadJob()
                         return
                     }
                     self.model.selectedSessionId = self.model.peek?.sessionId

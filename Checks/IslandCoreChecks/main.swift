@@ -379,33 +379,78 @@ func runJobChecks() {
     check(!cowork.contains { $0.title == "Archived task" }, "archived Cowork sessions are left out")
     check(store.needsYou(at: now), "the store knows something needs you")
 
-    // The collapsed jobs badge: a job seen running that then finishes is unread until opened.
+    // Jobs are recurring scheduled tasks only: a one-off task and a background agent job aren't.
+    check(store.recurringTasks.map(\.id).sorted() == ["backup-check", "inbox-triage", "nightly-changelog"],
+          "a one-off task isn't a job")
+    check(store.recurringRuns.count == 1, "runs of recurring tasks are the jobs' runs")
+
+    // Claude Code's saved crons: recurring, unexpired ones only, from the projects it knows,
+    // never looking into folders guarded by a privacy prompt.
+    let project = fixtures.appendingPathComponent("cli/project").path
+    let cronData = FileManager.default.contents(atPath: project + "/.claude/scheduled_tasks.json")!
+    let crons = ClaudeCodeCronReader.parse(cronData, project: project, now: now)
+    check(crons.map(\.name).sorted() == ["Check CI for flaky tests", "Weekly dependency report"],
+          "recurring crons are read; expired, one-shot and broken ones are left out")
+    check(crons.allSatisfy { $0.source == .cli && $0.isRecurring && $0.openURL == nil && $0.cwd == project }
+          && crons.first { $0.name == "Check CI for flaky tests" }?.lastRunAt == now.addingTimeInterval(-20 * 60),
+          "a Claude Code cron is a CLI job with its last run")
+    let home = "/Users/me"
+    check(ClaudeCodeCronReader.isProtected("/Users/me/Documents/app", home: home)
+          && ClaudeCodeCronReader.isProtected("/Users/me/Desktop", home: home)
+          && !ClaudeCodeCronReader.isProtected("/Users/me/Projects/app", home: home)
+          && !ClaudeCodeCronReader.isProtected("/Users/me/DocumentsOld", home: home),
+          "folders behind a privacy prompt are skipped")
+    let configDir = FileManager.default.temporaryDirectory.appendingPathComponent("cron-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+    let config = configDir.appendingPathComponent(".claude.json")
+    try! JSONSerialization.data(withJSONObject: ["projects": [project: [String: Any](), "/nonexistent/x": [String: Any]()]])
+        .write(to: config)
+    check(ClaudeCodeCronReader(config: config, home: configDir).read(now: now).count == 2,
+          "crons are found through the projects in ~/.claude.json")
+
+    // The collapsed jobs badges count runs of recurring jobs only.
+    func badgeRun(_ id: String, task: String, finished: Bool = false, needs: Bool = false) -> DesktopSession {
+        var s = DesktopSession(id: "local_\(id)", source: .code)
+        s.scheduledTaskId = task
+        s.createdAt = now.addingTimeInterval(-600)
+        s.lastTurnEdgeAt = finished ? now.addingTimeInterval(-30) : now.addingTimeInterval(-600)
+        s.lastActivityAt = finished ? now.addingTimeInterval(-30) : now.addingTimeInterval(-2)
+        s.completedTurns = finished ? 1 : 0
+        s.needsInput = needs
+        return s
+    }
+    var recurring = ScheduledTask(id: "nightly", name: "Nightly", source: .code)
+    recurring.cron = CronSchedule("0 22 * * *")
+    var oneShot = ScheduledTask(id: "once", name: "Once", source: .code)
+    oneShot.fireAt = now.addingTimeInterval(-900)
+    var bgBlocked = BackgroundJob(id: "j3")
+    bgBlocked.state = .blocked
     let badgeStore = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
-    var live = BackgroundJob(id: "j1")
-    live.updatedAt = now.addingTimeInterval(-60)
-    var old = BackgroundJob(id: "j2")
-    old.state = .done
-    old.updatedAt = now.addingTimeInterval(-600)
-    badgeStore.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now)
-    check(badgeStore.badge(at: now).count == 1 && badgeStore.badge(at: now).unread == 0,
-          "a job finished before the island saw it isn't unread; a running one counts")
-    live.state = .done
-    live.updatedAt = now
-    badgeStore.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now.addingTimeInterval(5))
-    check(badgeStore.badge(at: now).unread == 1 && badgeStore.badge(at: now).count == 1
-          && badgeStore.oldestUnread(at: now)?.key == "job:j1", "a job that finishes while watched is unread and still counted")
-    badgeStore.markSeen("job:j1", now: now.addingTimeInterval(10))
-    check(badgeStore.badge(at: now).count == 0, "opening it reads it and the badge goes")
+    badgeStore.load(jobs: [bgBlocked], snapshot: DesktopSnapshot(), now: now)
+    check(badgeStore.badge(at: now).count == 0 && !badgeStore.badge(at: now).needsYou,
+          "a background agent job is not a jobs-badge item")
+    badgeStore.load(jobs: [bgBlocked], snapshot: DesktopSnapshot(tasks: [oneShot],
+        sessions: [badgeRun("o1", task: "once"), badgeRun("o2", task: "once", finished: true)]), now: now)
+    check(badgeStore.badge(at: now) == (0, false, 0, false), "a one-off task and its runs are left out of the badges")
+    let earlier = badgeRun("old", task: "nightly", finished: true)
+    var live = badgeRun("r1", task: "nightly")
+    badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now)
+    check(badgeStore.badge(at: now) == (1, false, 0, true),
+          "a recurring job shows the clock; a run under way is running; one finished before the island saw it isn't unread")
+    live = badgeRun("r1", task: "nightly", finished: true)
+    badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now.addingTimeInterval(5))
+    check(badgeStore.badge(at: now).unread == 1 && badgeStore.oldestUnread(at: now)?.key == "run:local_r1",
+          "a recurring run that finishes while watched is unread, so the dial blinks")
+    badgeStore.markSeen("run:local_r1", now: now.addingTimeInterval(10))
+    check(badgeStore.badge(at: now).unread == 0, "opening the run reads it")
     let seenFile = FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(UUID().uuidString).json")
     badgeStore.save(to: seenFile)
     let restored = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
     restored.restore(from: seenFile)
-    restored.load(jobs: [live, old], snapshot: DesktopSnapshot(), now: now)
-    check(restored.badge(at: now).unread == 0, "read jobs stay read across a restart")
-    var blockedJob = BackgroundJob(id: "j3")
-    blockedJob.state = .blocked
-    restored.load(jobs: [live, old, blockedJob], snapshot: DesktopSnapshot(), now: now)
-    check(restored.badge(at: now).needsYou && restored.badge(at: now).count == 1, "a blocked job makes the badge need you")
+    restored.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [earlier, live]), now: now)
+    check(restored.badge(at: now).unread == 0, "read runs stay read across a restart")
+    restored.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [badgeRun("n1", task: "nightly", needs: true)]), now: now)
+    check(restored.badge(at: now).needsYou && !restored.badge(at: now).running, "a run waiting for you makes the clock amber")
 
     // Subagents of subagents name their parent in their metadata.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nest-\(UUID().uuidString)")
