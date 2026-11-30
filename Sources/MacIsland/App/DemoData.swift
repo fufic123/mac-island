@@ -132,6 +132,10 @@ enum DemoData {
         ]
         var runs = sessions
         runs[7].needsInput = false
+        // What Claude said at the end of each finished run.
+        for i in runs.indices where runs[i].scheduledTaskId != nil && (runs[i].completedTurns ?? 0) > 0 {
+            runs[i].response = runResponse(task: runs[i].scheduledTaskId ?? "", index: i)
+        }
         var audit = ScheduledTask(id: "audit", name: "Weekend dependency audit", source: .code)
         audit.cronExpression = "0 14 * * 0"
         audit.cron = CronSchedule("0 14 * * 0")
@@ -154,6 +158,29 @@ enum DemoData {
         flakes.lastRunAt = cal.date(byAdding: .minute, value: -50, to: now)
 
         return ([notes, bump, cache], DesktopSnapshot(tasks: [audit, changelog, triage, quarterly, backup, flakes], sessions: runs))
+    }
+
+    /// A made-up final message for a run of one of the demo's recurring jobs.
+    static func runResponse(task: String, index: Int) -> String {
+        let replies: [String: [String]] = [
+            "changelog": [
+                "Drafted the changelog for **v0.3.21**: 6 features, 4 fixes and 1 breaking change (the `--json` flag now prints one object per line). The draft is in `CHANGELOG.md` under *Unreleased*; nothing was published.",
+                "No merged PRs since yesterday's draft, so the changelog is unchanged. Next run tonight at 22:00.",
+            ],
+            "triage": [
+                "Triaged 23 new emails: 4 need a reply today (two from the Q4 vendor thread, the security review invite, Dana's offsite question), 11 archived as newsletters, 8 labelled *Later*. Drafts for the four replies are in Gmail.",
+                "Inbox is quiet: 5 new emails, all newsletters, archived. Nothing needs you this morning.",
+            ],
+            "audit": [
+                "Audited 214 dependencies across 3 repos. **2 need attention**: `lodash` 4.17.20 in web has a prototype-pollution advisory (fix: 4.17.21), and `left-pad` is unmaintained. Opened https://github.com/acme/web/pull/151 with the lodash bump.",
+            ],
+            "/Users/me/api#3f9a1c2e": [
+                "Checked the last 40 CI runs: `test_retry_backoff` failed 3 times on Linux only, always on a 2 s timeout. Marked it flaky in `tests/flaky.txt` and opened an issue with the logs.",
+                "No flaky tests in the last 2 hours: 12 CI runs, all green.",
+            ],
+        ]
+        let list = replies[task] ?? ["Run finished. Everything went as planned."]
+        return list[index % list.count]
     }
 
     /// Feeds a made-up hook event to the store, `ago` seconds before `now`.

@@ -24,6 +24,10 @@ public final class JobsStore {
     @ObservationIgnored private let reader: DesktopActivityReader
     @ObservationIgnored private let crons: ClaudeCodeCronReader
     @ObservationIgnored private let jobsRoot: URL
+    @ObservationIgnored private let transcriptsRoot: URL
+    /// Claude's final message per run, read from the run's transcript, keyed by `responseKey`.
+    public private(set) var responses: [String: String] = [:]
+    @ObservationIgnored private var fetchingResponses: Set<String> = []
     @ObservationIgnored private var running = false
     @ObservationIgnored private var checkedAt: Date = .distantPast
 
@@ -31,8 +35,9 @@ public final class JobsStore {
     public static let coworkWindow: TimeInterval = 24 * 3600
 
     public init(jobsRoot: URL = BackgroundJobs.root, desktopBase: URL = DesktopActivityReader.base,
-                cronConfig: URL = ClaudeCodeCronReader.config) {
+                cronConfig: URL = ClaudeCodeCronReader.config, transcriptsRoot: URL = TranscriptScanner.root) {
         self.jobsRoot = jobsRoot
+        self.transcriptsRoot = transcriptsRoot
         reader = DesktopActivityReader(base: desktopBase)
         crons = ClaudeCodeCronReader(config: cronConfig)
     }
@@ -75,9 +80,9 @@ public final class JobsStore {
         if seen != seenAt { seenAt = seen }
     }
 
-    // MARK: Unread and the collapsed badge
+    // MARK: Unread and the collapsed clock
 
-    /// One job's state as the collapsed badge sees it.
+    /// One job's state as the collapsed clock sees it.
     public struct Item: Sendable, Equatable {
         public let key: String
         public let finished: Bool
@@ -85,7 +90,7 @@ public final class JobsStore {
         public let needsYou: Bool
     }
 
-    /// Runs of recurring scheduled tasks: the only things the collapsed jobs badges count.
+    /// Runs of recurring scheduled tasks: the only things the collapsed jobs clock counts.
     /// Background agent jobs, Cowork sessions and one-off tasks aren't jobs.
     public func items(at now: Date) -> [Item] {
         recurringRuns.map { s in
@@ -99,8 +104,9 @@ public final class JobsStore {
         item.finished && (seenAt[item.key].map { $0 < item.finishedAt } ?? true)
     }
 
-    /// The collapsed island's jobs badges: how many recurring jobs there are, whether a run
-    /// needs you, how many finished runs haven't been opened, and whether a run is under way.
+    /// The collapsed island's jobs clock: how many recurring jobs there are, whether a run needs
+    /// you, how many finished runs haven't been opened (the clock blinks), and whether a run is
+    /// under way.
     public func badge(at now: Date) -> (count: Int, needsYou: Bool, unread: Int, running: Bool) {
         let items = items(at: now)
         return (recurringTasks.count, items.contains(where: \.needsYou), items.filter(isUnseen).count,
@@ -110,6 +116,53 @@ public final class JobsStore {
     /// The finished job that has waited longest to be read.
     public func oldestUnread(at now: Date) -> Item? {
         items(at: now).filter(isUnseen).min { $0.finishedAt < $1.finishedAt }
+    }
+
+    /// The finished run that has waited longest to be read.
+    public func oldestUnreadRun(at now: Date) -> DesktopSession? {
+        guard let key = oldestUnread(at: now)?.key else { return nil }
+        return run(String(key.dropFirst("run:".count)))
+    }
+
+    public func run(_ id: String?) -> DesktopSession? {
+        id.flatMap { id in desktop.first { $0.id == id } }
+    }
+
+    // MARK: Responses
+
+    /// A run's response is cached per turn: a later turn of the same run reads it afresh.
+    private func responseKey(_ run: DesktopSession) -> String {
+        "\(run.id)@\((run.lastActivityAt ?? .distantPast).timeIntervalSince1970)"
+    }
+
+    /// What Claude said at the end of the run: its own final message when the record carries it
+    /// or its transcript has been read, else Claude Desktop's wrap-up or summary of the turn.
+    public func response(for run: DesktopSession) -> String? {
+        run.response ?? responses[responseKey(run)] ?? run.wrapUp ?? run.summary
+    }
+
+    /// Reads the run's final message from its transcript (~/.claude/projects) off the main
+    /// thread, once per turn; `response(for:)` has it after.
+    public func fetchResponse(for run: DesktopSession) {
+        guard run.response == nil, let cli = run.cliSessionId else { return }
+        let key = responseKey(run)
+        guard responses[key] == nil, !fetchingResponses.contains(key) else { return }
+        fetchingResponses.insert(key)
+        let root = transcriptsRoot
+        Task.detached(priority: .userInitiated) {
+            let text = TranscriptScanner.lastMessage(sessionId: cli, root: root)
+            await MainActor.run {
+                self.fetchingResponses.remove(key)
+                if let text, !text.isEmpty { self.responses[key] = text }
+            }
+        }
+    }
+
+    /// Reads it on the calling thread; for checks.
+    public func fetchResponseNow(for run: DesktopSession) {
+        guard run.response == nil, let cli = run.cliSessionId,
+              let text = TranscriptScanner.lastMessage(sessionId: cli, root: transcriptsRoot) else { return }
+        responses[responseKey(run)] = text
     }
 
     /// The person opened the job's row or jumped to it.

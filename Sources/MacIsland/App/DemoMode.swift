@@ -6,8 +6,8 @@ import IslandCore
 /// sessions, no jobs folders, no Claude Desktop or Claude Code files, no update checks.
 ///
 /// Every `cycle` seconds a run of a recurring job starts, now and then waits for you, and then
-/// finishes unread, so the collapsed island's clock and unread badge go through their states
-/// again and again.
+/// finishes with a made-up response, unread, so the collapsed island's clock goes through its
+/// states (blinking while a response is unread) and opening the island shows that response.
 @MainActor
 final class DemoMode {
     static let isOn: Bool = CommandLine.arguments.contains("--demo")
@@ -83,6 +83,7 @@ final class DemoMode {
     }
 
     private static func finish(_ run: inout DesktopSession, at date: Date) {
+        run.response = DemoData.runResponse(task: run.scheduledTaskId ?? "", index: run.id.hashValue & 0xFF)
         run.needsInput = false
         run.completedTurns = 1
         run.lastTurnEdgeAt = date

@@ -107,12 +107,11 @@ enum ScreenshotRenderer {
         let coworkModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         coworkModel.page = .cowork
         shots.append(Shot(name: "feature-pages", model: coworkModel))
-        // The collapsed island's jobs badges: no jobs, two runs under way, one run needing you,
-        // two unread runs (two frames of the blink), twelve unread.
+        // The collapsed island's jobs clock: no jobs, two runs under way, one run needing you,
+        // an unread response (two frames of the blink).
         for (name, jobs, level) in [("none", badgeJobs(), 1.0), ("running", badgeJobs(running: 2), 1),
                                     ("blocked", badgeJobs(blocked: true), 1),
-                                    ("unread-dim", badgeJobs(unread: 2), 0), ("unread-bright", badgeJobs(unread: 2), 1),
-                                    ("unread-12", badgeJobs(unread: 12), 1)] {
+                                    ("unread-dim", badgeJobs(unread: 2), 0), ("unread-bright", badgeJobs(unread: 2), 1)] {
             let model = IslandModel(store: DemoData.demoStore(), jobs: jobs)
             model.staticBlinkLevel = level
             shots.append(Shot(name: "compact-jobs-\(name)", model: model))
@@ -120,11 +119,16 @@ enum ScreenshotRenderer {
         let jobsModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
         jobsModel.page = .jobs
         shots.append(Shot(name: "feature-jobs", model: jobsModel))
+        // A run opened on its response, as the collapsed clock opens it.
+        let responseModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        responseModel.page = .jobs
+        responseModel.selectedRunId = "local_r0000002-0000-4000-8000-000000000000"
+        shots.append(Shot(name: "feature-job-response", model: responseModel))
 
         return shots
     }
 
-    /// Recurring jobs and runs for the collapsed badges. A background agent job rides along in
+    /// Recurring jobs and runs for the collapsed clock. A background agent job rides along in
     /// every state to show it never counts.
     private static func badgeJobs(running: Int = 0, unread: Int = 0, blocked: Bool = false) -> JobsStore {
         let store = DemoData.emptyJobsStore()

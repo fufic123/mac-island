@@ -307,12 +307,6 @@ final class IslandController {
         )
     }
 
-    /// The cursor is over the collapsed island's unread jobs badge, or the slop beyond it.
-    private func isOverUnreadJobs(_ mouse: NSPoint) -> Bool {
-        guard let geometry, model.mode == .compact, model.unreadJobs > 0 else { return false }
-        return mouse.x > geometry.screenFrame.midX + model.compactBaseWidth / 2
-    }
-
     /// The window is sized for the largest island; outside the island it's shown at, clicks
     /// must reach the app underneath. Relying on transparent pixels isn't enough (the blurred
     /// shadow and layers keep some alpha), so the window ignores the mouse there.
@@ -368,10 +362,10 @@ final class IslandController {
                     let mouse = NSEvent.mouseLocation
                     guard !self.model.isExpanded, let rect = self.hoverRect(), rect.contains(mouse) else { return }
                     self.peekWork?.cancel()
-                    // Hovering the unread jobs badge opens the oldest unread job, as a click on it would
-                    // (it would land after the dwell). Hovering a "Done" peek opens that session's
-                    // last message and reply.
-                    if self.isOverUnreadJobs(mouse) {
+                    // Hovering a "Done" peek opens that session's last message and reply. Otherwise,
+                    // while a finished run's response is unread (the clock blinks), the island
+                    // opens on that response, as a click on the clock would.
+                    if self.model.peek?.sessionId == nil, self.model.opensJobResponse {
                         self.model.openOldestUnreadJob()
                         return
                     }
