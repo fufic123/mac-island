@@ -232,7 +232,8 @@ final class IslandController {
         TerminalFocuser.focus(session) { [weak self] in
             guard let self else { return }
             if !self.store.dropIfUnreachable(sessionId: session.id) {
-                self.showPeek(Peek(kind: .unreachable(project: session.projectName)))
+                log.error("no window for session \(session.id, privacy: .public)")
+                self.showPeekAfterAction(Peek(kind: .unreachable(project: session.projectName)))
             }
         }
     }
@@ -241,7 +242,15 @@ final class IslandController {
     private func cantOpen(_ what: String, _ why: String) {
         log.error("can't open \(what, privacy: .private): \(why, privacy: .public)")
         guard demo == nil else { return }
-        showPeek(Peek(kind: .unreachable(project: what)))
+        showPeekAfterAction(Peek(kind: .unreachable(project: what)))
+    }
+
+    /// A peek from inside a click handler, shown once the handler's dismissAfterAction (which
+    /// clears peeks) has run.
+    private func showPeekAfterAction(_ peek: Peek) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showPeek(peek) }
+        }
     }
 
     // MARK: Jobs
