@@ -76,11 +76,10 @@ enum ScreenshotRenderer {
         queued.reply(sessionId: "web", text: "Also run the e2e tests before you open the PR")
         shots.append(Shot(name: "feature-queued", model: expanded(queued, selected: "web")))
 
-        let swipe = DemoData.demoStore()
-        let swipeModel = expanded(swipe)
-        swipeModel.swipeSessionId = "docs"
-        swipeModel.swipeOffset = -IslandModel.swipeRevealWidth
-        shots.append(Shot(name: "feature-swipe", model: swipeModel))
+        let remove = DemoData.demoStore()
+        let removeModel = expanded(remove)
+        removeModel.hoveredSessionId = "docs"
+        shots.append(Shot(name: "feature-remove", model: removeModel))
 
         let update = DemoData.demoStore()
         let updateModel = expanded(update)

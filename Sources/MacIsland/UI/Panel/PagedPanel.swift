@@ -15,7 +15,7 @@ struct PagedPanel: View {
     /// Height of the page indicator (dots and hint) under the header.
     static let dotsHeight: CGFloat = 24
 
-    /// Row ids the header and dots strip report, so a swipe starting there turns pages.
+    /// Row ids the header and dots strip report, so the cursor over them hovers no session row.
     static let headerId = "__pager-header"
     static let dotsId = "__pager-dots"
 

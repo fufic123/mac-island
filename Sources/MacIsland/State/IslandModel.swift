@@ -91,7 +91,7 @@ enum PanelPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Lists Code sessions, whose rows a swipe removes.
+    /// Lists Code sessions, whose rows can be removed.
     var listsSessions: Bool { self == .all || self == .code }
 }
 
@@ -102,11 +102,9 @@ final class IslandModel {
     /// Background jobs, scheduled tasks and Cowork sessions.
     let jobs: JobsStore
     var isExpanded = false {
-        // A row left open on Remove closes with the island, and so does the idle list; the next
-        // opening starts on All.
+        // The idle list closes with the island; the next opening starts on All.
         didSet {
             if !isExpanded {
-                closeSwipe()
                 showsIdle = false
                 page = .all
                 pageDrag = 0
@@ -169,20 +167,6 @@ final class IslandModel {
     /// Its tooltip, shown after the usual macOS hover delay.
     var showsOpenHint = false
     /// First-run step shown in the island, if any.
-    /// A row swiped to the left: which session and how far it has moved. A short swipe leaves it
-    /// open on its Remove button; a long one, or clicking Remove, removes the session.
-    var swipeSessionId: String?
-    var swipeOffset: CGFloat = 0
-    /// Width of the Remove button a short swipe uncovers.
-    static let swipeRevealWidth: CGFloat = 96
-    /// Past this far left, letting go removes the session without the button.
-    static let swipeRemoveDistance: CGFloat = 260
-
-    func closeSwipe() {
-        swipeSessionId = nil
-        swipeOffset = 0
-    }
-
     /// A newer release, offered at the top of the session list.
     var update: AvailableUpdate?
     var isUpdating = false
