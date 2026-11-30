@@ -100,7 +100,124 @@ enum ScreenshotRenderer {
                                     summary: "Rewrote the install guide and fixed 4 broken links."))
         shots.append(Shot(name: "feature-done", model: doneModel))
 
+        // Claude work beyond Code: the tree on All, the Scheduled page, the Cowork page with the
+        // next one peeking in.
+        let tree = treeStore()
+        shots.append(Shot(name: "feature-tree", model: expanded(tree, jobs: demoJobs())))
+        let scheduledModel = expanded(demoStore(), jobs: demoJobs())
+        scheduledModel.page = .scheduled
+        shots.append(Shot(name: "feature-scheduled", model: scheduledModel))
+        let coworkModel = expanded(demoStore(), jobs: demoJobs())
+        coworkModel.page = .cowork
+        shots.append(Shot(name: "feature-pages", model: coworkModel))
+        let jobsModel = expanded(demoStore(), jobs: demoJobs())
+        jobsModel.page = .jobs
+        shots.append(Shot(name: "feature-jobs", model: jobsModel))
+
         return shots
+    }
+
+    /// The demo sessions plus a subagent launched by another subagent, from its metadata.
+    private static func treeStore() -> SessionStore {
+        let store = demoStore()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("island-demo-\(UUID().uuidString)")
+        let subagents = dir.appendingPathComponent("web/subagents")
+        try? FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        try? #"{"description":"Check contrast ratios","agentType":"Explore","parentAgentId":"w1","spawnDepth":2}"#
+            .write(to: subagents.appendingPathComponent("agent-w3.meta.json"), atomically: true, encoding: .utf8)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Read", "agent_id": "w3", "agent_type": "Explore",
+                             "transcript_path": dir.appendingPathComponent("web.jsonl").path,
+                             "tool_input": ["file_path": "/Users/me/web/src/tokens.css"]], ago: 40)
+        apply(store, "web", ["hook_event_name": "PreToolUse", "tool_name": "Grep", "agent_id": "w1",
+                             "tool_input": ["pattern": "--color-"]], ago: 30)
+        return store
+    }
+
+    /// Jobs, Cowork sessions and scheduled tasks for the demo.
+    private static func demoJobs() -> JobsStore {
+        func ms(_ ago: TimeInterval) -> Date { now.addingTimeInterval(-ago) }
+        var notes = BackgroundJob(id: "a1b2c3d4")
+        notes.name = "release-notes-0.3.20"
+        notes.state = .blocked
+        notes.needs = "Publish the notes as a draft release, or wait for #141?"
+        notes.suggestedReply = "Publish as a draft"
+        notes.sessionId = "job-notes"
+        notes.resumeSessionId = "web"
+        notes.createdAt = ms(1400)
+        notes.updatedAt = ms(362)
+        notes.prs = [LinkedPR(id: "142", href: "https://github.com/acme/web/pull/142")]
+        var bump = BackgroundJob(id: "b2c3d4e5")
+        bump.name = "bump-swift-tools"
+        bump.detail = "updating Package.swift"
+        bump.sessionId = "job-bump"
+        bump.resumeSessionId = "web"
+        bump.createdAt = ms(231)
+        bump.updatedAt = ms(5)
+        bump.prs = [LinkedPR(id: "143", href: "https://github.com/acme/web/pull/143")]
+        var cache = BackgroundJob(id: "c3d4e5f6")
+        cache.name = "migrate-ci-cache"
+        cache.state = .done
+        cache.detail = "Cached node_modules in CI"
+        cache.resumeSessionId = "api"
+        cache.createdAt = ms(1900)
+        cache.updatedAt = ms(1380)
+        cache.prs = [LinkedPR(id: "57", href: "https://github.com/acme/api/pull/57")]
+
+        func session(_ id: String, _ source: DesktopSource, _ title: String, created: TimeInterval, activity: TimeInterval,
+                     edge: TimeInterval, turns: Int, needs: Bool = false, task: String? = nil) -> DesktopSession {
+            var s = DesktopSession(id: "local_\(id)-0000-4000-8000-000000000000", source: source)
+            s.title = title
+            s.createdAt = ms(created)
+            s.lastActivityAt = ms(activity)
+            s.lastTurnEdgeAt = ms(edge)
+            s.completedTurns = turns
+            s.needsInput = needs
+            s.scheduledTaskId = task
+            return s
+        }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        func at(_ day: Int, _ hour: Int) -> TimeInterval {
+            now.timeIntervalSince(cal.date(byAdding: .hour, value: day * 24 + hour, to: today)!)
+        }
+        let sessions = [
+            session("c0000001", .cowork, "Q4 vendor contracts review", created: 900, activity: 195, edge: 400, turns: 2, needs: true),
+            session("c0000002", .cowork, "Competitor pricing table", created: 430, activity: 4, edge: 430, turns: 0),
+            session("c0000003", .cowork, "Clean up Downloads", created: 400, activity: 60, edge: 348, turns: 1),
+            session("c0000004", .cowork, "Draft launch FAQ", created: 9000, activity: 8758, edge: 8758, turns: 3),
+            session("r0000001", .code, "Weekend dependency audit", created: 150, activity: 3, edge: 150, turns: 0, task: "audit"),
+            session("r0000002", .code, "Nightly changelog draft", created: at(-1, 22), activity: at(-1, 22) - 192,
+                    edge: at(-1, 22) - 192, turns: 1, task: "changelog"),
+            session("r0000003", .code, "Nightly changelog draft", created: at(-3, 22), activity: at(-3, 22) - 20,
+                    edge: at(-3, 22) - 20, turns: 0, task: "changelog"),
+            session("r0000004", .code, "Morning inbox triage", created: at(-3, 8), activity: at(-3, 8) - 300,
+                    edge: at(-3, 8) - 300, turns: 2, task: "triage"),
+            session("r0000005", .code, "Morning inbox triage", created: at(-2, 8), activity: at(-2, 8) - 260,
+                    edge: at(-2, 8) - 260, turns: 2, task: "triage"),
+        ]
+        var runs = sessions
+        runs[7].needsInput = false
+        var audit = ScheduledTask(id: "audit", name: "Weekend dependency audit", source: .code)
+        audit.cronExpression = "0 14 * * 0"
+        audit.cron = CronSchedule("0 14 * * 0")
+        var changelog = ScheduledTask(id: "changelog", name: "Nightly changelog draft", source: .code)
+        changelog.cronExpression = "0 22 * * *"
+        changelog.cron = CronSchedule("0 22 * * *")
+        var triage = ScheduledTask(id: "triage", name: "Morning inbox triage", source: .cowork)
+        triage.cronExpression = "0 8 * * 1-5"
+        triage.cron = CronSchedule("0 8 * * 1-5")
+        var quarterly = ScheduledTask(id: "quarterly", name: "Quarterly report reminder", source: .cowork)
+        quarterly.fireAt = cal.date(byAdding: .hour, value: 2 * 24 + 10, to: today)
+        var backup = ScheduledTask(id: "backup", name: "Sunday backup check", source: .code)
+        backup.cronExpression = "0 9 * * 0"
+        backup.cron = CronSchedule("0 9 * * 0")
+        backup.enabled = false
+        backup.lastRunAt = cal.date(byAdding: .day, value: -22, to: today)
+
+        let store = JobsStore(jobsRoot: URL(fileURLWithPath: "/nonexistent"), desktopBase: URL(fileURLWithPath: "/nonexistent"))
+        store.load(jobs: [notes, bump, cache], snapshot: DesktopSnapshot(tasks: [audit, changelog, triage, quarterly, backup],
+                                                                         sessions: runs))
+        return store
     }
 
     /// A wallpaper in the spirit of macOS's: soft, saturated colour fields under a light menu bar.
@@ -170,8 +287,10 @@ enum ScreenshotRenderer {
         store.apply(try! HookEnvelope.decode(data), reply: .awaitReply(HookConnection(fd: fds[0])))
     }
 
-    private static func expanded(_ store: SessionStore, selected: String? = nil) -> IslandModel {
-        let model = IslandModel(store: store)
+    private static func expanded(_ store: SessionStore, selected: String? = nil,
+                                 jobs: JobsStore = JobsStore(jobsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                             desktopBase: URL(fileURLWithPath: "/nonexistent"))) -> IslandModel {
+        let model = IslandModel(store: store, jobs: jobs)
         model.isExpanded = true
         model.selectedSessionId = selected
         return model
