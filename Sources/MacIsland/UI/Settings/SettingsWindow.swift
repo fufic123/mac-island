@@ -78,6 +78,21 @@ private struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("Claude jobs") {
+                Toggle("Background jobs", isOn: Binding(get: { prefs.trackJobs }, set: { prefs.trackJobs = $0 }))
+                Text("Jobs started with claude --bg, nested under the session they came from, with what they need and the PRs they opened.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Scheduled tasks", isOn: Binding(get: { prefs.trackScheduled }, set: { prefs.trackScheduled = $0 }))
+                Text("Claude Desktop's scheduled tasks: runs in progress, what's next, and how recent runs went.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Cowork", isOn: Binding(get: { prefs.trackCowork }, set: { prefs.trackCowork = $0 }))
+                Text("Cowork tasks in Claude Desktop; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("Claude Code") {
                 Toggle("Find sessions the hooks missed",
                        isOn: Binding(get: { prefs.discoverSessions }, set: { prefs.discoverSessions = $0 }))

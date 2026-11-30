@@ -79,6 +79,20 @@ final class Preferences {
         didSet { defaults.set(discoverSessions, forKey: "discoverSessions") }
     }
 
+    /// Claude work beyond Code sessions, each source on its own switch: background jobs
+    /// (`claude --bg`), Claude Desktop's scheduled tasks, and Cowork sessions.
+    var trackJobs: Bool {
+        didSet { defaults.set(trackJobs, forKey: "trackJobs") }
+    }
+
+    var trackScheduled: Bool {
+        didSet { defaults.set(trackScheduled, forKey: "trackScheduled") }
+    }
+
+    var trackCowork: Bool {
+        didSet { defaults.set(trackCowork, forKey: "trackCowork") }
+    }
+
     /// Opens the app at login. Mirrors the login item's state; setting it registers or unregisters.
     var openAtLogin: Bool {
         didSet {
@@ -97,6 +111,9 @@ final class Preferences {
         idleMode = defaults.string(forKey: "idleMode").flatMap(IdleMode.init) ?? .collapse
         finishedGlow = defaults.string(forKey: "finishedGlow").flatMap(FinishedGlow.init) ?? .untilOpened
         discoverSessions = defaults.object(forKey: "discoverSessions") as? Bool ?? true
+        trackJobs = defaults.object(forKey: "trackJobs") as? Bool ?? true
+        trackScheduled = defaults.object(forKey: "trackScheduled") as? Bool ?? true
+        trackCowork = defaults.object(forKey: "trackCowork") as? Bool ?? true
         openAtLogin = LoginItem.isEnabled
     }
 }
