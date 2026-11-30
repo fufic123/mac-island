@@ -4,6 +4,7 @@ import SwiftUI
 import os
 
 private let log = Logger(subsystem: "com.fufic123.macisland", category: "input")
+private let jobsLog = Logger(subsystem: "com.fufic123.macisland", category: "jobs")
 
 /// Owns the panel, keeps it pinned over the notch, expands it on hover and peeks on events.
 @MainActor
@@ -86,6 +87,7 @@ final class IslandController {
             self?.dismissAfterAction()
         }
         model.openJob = { [weak self] in self?.openJob($0) }
+        model.openTarget = { [weak self] in self?.open($0) }
         model.jobs.onReport = { [weak self] in self?.openReport($0) }
 
         layout()
@@ -225,6 +227,24 @@ final class IslandController {
             TerminalFocuser.focus(session)
         } else {
             TerminalFocuser.attach(jobId: job.id)
+        }
+        dismissAfterAction()
+    }
+
+    /// A job or run in its app. Demo mode only logs what it would open, so it can be checked.
+    private func open(_ target: OpenTarget) {
+        let opens = demo == nil
+        switch target {
+        case let .link(url, precision):
+            jobsLog.info("open \(precision.rawValue, privacy: .public) link \(url.absoluteString, privacy: .public)\(opens ? "" : " (demo: not opened)", privacy: .public)")
+            if opens { NSWorkspace.shared.open(url) }
+        case let .session(id):
+            guard let session = store.sessions[id] else { return }
+            jobsLog.info("open cron's session \(id, privacy: .public)\(opens ? "" : " (demo: not opened)", privacy: .public)")
+            if opens {
+                store.markSeen(sessionId: id)
+                TerminalFocuser.focus(session)
+            }
         }
         dismissAfterAction()
     }

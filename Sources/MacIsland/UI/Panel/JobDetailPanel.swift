@@ -15,6 +15,7 @@ struct JobDetailPanel: View {
     var body: some View {
         let next = Self.nextRuns(task, after: now, count: Self.nextCount)
         let last = model.jobs.runs(of: task.id)
+        let target = model.target(for: task)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -43,8 +44,8 @@ struct JobDetailPanel: View {
                              edgeInset: 20, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    if let url = task.openURL {
-                        Button { model.openURL?(url) } label: {
+                    if let target {
+                        Button { model.openTarget?(target) } label: {
                             Image(systemName: "arrow.up.forward.app")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Crystal.secondary)
@@ -55,7 +56,7 @@ struct JobDetailPanel: View {
                         }
                         .buttonStyle(.plain)
                         .pointingHand()
-                        .accessibilityLabel("Open the job in Claude Desktop")
+                        .accessibilityLabel(openTitle)
                     }
                     Text(next.first.map { Moment.when($0, now: now) } ?? "off")
                         .font(.system(size: 13).monospacedDigit())
@@ -113,8 +114,8 @@ struct JobDetailPanel: View {
                         }
                     }
 
-                    if let url = task.openURL {
-                        DesktopActionButton(title: "Open in Claude Desktop") { model.openURL?(url) }
+                    if let target {
+                        DesktopActionButton(title: openTitle) { model.openTarget?(target) }
                             .padding(.top, 16)
                     }
                 }
@@ -123,6 +124,11 @@ struct JobDetailPanel: View {
                 .padding(.bottom, 20)
             }
         }
+    }
+
+    /// A Claude Code cron opens the session it fires in; the rest open in Claude Desktop.
+    private var openTitle: String {
+        task.source == .cli ? "Open its Claude Code session" : "Open in Claude Desktop"
     }
 
     /// "Daily 22:00 · ~/Projects/app", "Paused · Weekdays 08:00".

@@ -371,6 +371,18 @@ func runJobChecks() {
     check(!snapshot.sessions.contains { $0.title == "An ordinary Code chat" }, "plain Code chats are left to the hooks")
     check(nightly?.openURL?.absoluteString == "claude://claude.ai/epitaxy/scheduled/nightly-changelog",
           "a Code scheduled task opens its page in Claude Desktop")
+    check(run.flatMap { $0.openTarget(task: nightly) } == run?.openURL.map { .link($0, .run) },
+          "a run opens its own conversation in Claude Desktop")
+    var unnamed = DesktopSession(id: "not-a-session", source: .code)
+    unnamed.scheduledTaskId = "nightly-changelog"
+    check(unnamed.openTarget(task: nightly) == nightly?.openURL.map { .link($0, .job) },
+          "a run without a conversation to open falls back to its job's page")
+    check(unnamed.openTarget(task: nil) == .link(URL(string: "claude://claude.ai/epitaxy/scheduled")!, .list),
+          "a run without a job falls back to Claude Desktop's scheduled tasks")
+    var coworkRun = DesktopSession(id: "local_0123456789ab", source: .cowork)
+    coworkRun.scheduledTaskId = "inbox-triage"
+    check(coworkRun.openURL?.absoluteString == "claude://claude.ai/cowork/local_0123456789ab",
+          "a Cowork run opens at its Cowork conversation")
     let cowork = store.coworkSessions(at: now)
     check(cowork.first?.title == "Q4 vendor contracts review" && cowork.first?.status(at: now) == .needsYou,
           "a Cowork session waiting for the person needs you and comes first")
@@ -440,6 +452,7 @@ func runJobChecks() {
     let crons = ClaudeCodeCronReader.parse(cronData, project: project, now: now)
     check(crons.map(\.name).sorted() == ["Check CI for flaky tests", "Weekly dependency report"],
           "recurring crons are read; expired, one-shot and broken ones are left out")
+    check(crons.allSatisfy { $0.openTarget(sessions: []) == nil }, "a cron with no open session in its project has nowhere to open")
     check(crons.allSatisfy { $0.source == .cli && $0.isRecurring && $0.openURL == nil && $0.cwd == project }
           && crons.first { $0.name == "Check CI for flaky tests" }?.lastRunAt == now.addingTimeInterval(-20 * 60),
           "a Claude Code cron is a CLI job with its last run")

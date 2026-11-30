@@ -133,6 +133,20 @@ final class IslandModel {
     var isPageDragging = false
     /// Set by the controller: open a link (Claude Desktop, a PR) and fold the island.
     @ObservationIgnored var openURL: ((URL) -> Void)?
+    /// Set by the controller: open a job or run in its app, as exactly as it can (see OpenTarget),
+    /// and fold the island.
+    @ObservationIgnored var openTarget: ((OpenTarget) -> Void)?
+
+    /// Where a run opens: its own conversation in Claude Desktop or Cowork, else its job's page.
+    func target(for run: DesktopSession) -> OpenTarget? {
+        run.openTarget(task: jobs.task(run.scheduledTaskId))
+    }
+
+    /// Where a job opens: its page in Claude Desktop or Cowork; a Claude Code cron, the session in
+    /// its project.
+    func target(for task: ScheduledTask) -> OpenTarget? {
+        task.openTarget(sessions: Array(store.sessions.values))
+    }
     /// Set by the controller: open a background job where it runs.
     @ObservationIgnored var openJob: ((BackgroundJob) -> Void)?
     var peek: Peek?

@@ -67,8 +67,8 @@ struct RunResponsePanel: View {
                              edgeInset: 20, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    if let url = run.openURL {
-                        Button { model.engageAutoOpenedRun(); model.openURL?(url) } label: {
+                    if let target = model.target(for: run) {
+                        Button { model.engageAutoOpenedRun(); model.openTarget?(target) } label: {
                             Image(systemName: "arrow.up.forward.app")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Crystal.secondary)
@@ -165,10 +165,10 @@ struct RunResponsePanel: View {
 
                     // Waiting for the person: what it needs is above, answering is done in
                     // Claude Desktop.
-                    if status == .needsYou, let url = run.openURL {
+                    if status == .needsYou, let target = model.target(for: run) {
                         DesktopActionButton(title: "Answer in Claude Desktop", tint: Crystal.amber) {
                             model.engageAutoOpenedRun()
-                            model.openURL?(url)
+                            model.openTarget?(target)
                         }
                         .padding(.top, 12)
                     }

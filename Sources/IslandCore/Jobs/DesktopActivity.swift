@@ -69,9 +69,42 @@ public struct ScheduledTask: Identifiable, Sendable, Equatable {
     /// (the routes its own notifications use).
     public var openURL: URL? {
         guard source != .cli, id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil else { return nil }
-        let path = source == .cowork ? "scheduled-task" : "epitaxy/scheduled"
-        return URL(string: "claude://claude.ai/\(path)/\(id)")
+        return URL(string: "claude://claude.ai/\(Self.listPath(source))/\(id)")
     }
+
+    /// Claude Desktop's list of scheduled tasks for a source (its own routes for them).
+    static func listPath(_ source: DesktopSource) -> String {
+        source == .cowork ? "scheduled-task" : "epitaxy/scheduled"
+    }
+
+    /// Where the job opens, most exact first: Claude Desktop's page for it, else its list of
+    /// scheduled tasks; a Claude Code cron, the newest open session in its project (the session
+    /// it fires in), or nowhere when none is open.
+    public func openTarget(sessions: [AgentSession]) -> OpenTarget? {
+        guard source == .cli else {
+            if let url = openURL { return .link(url, .job) }
+            return URL(string: "claude://claude.ai/\(Self.listPath(source))").map { .link($0, .list) }
+        }
+        guard let cwd else { return nil }
+        return sessions.filter { $0.cwd == cwd }.max { $0.lastEventAt < $1.lastEventAt }.map { .session(id: $0.id) }
+    }
+}
+
+/// Where "open in the app" takes a job or a run, and how exactly.
+public enum OpenTarget: Equatable, Sendable {
+    public enum Precision: String, Sendable {
+        /// The run's own conversation.
+        case run
+        /// The job's page.
+        case job
+        /// The app's list of scheduled tasks.
+        case list
+    }
+
+    /// A claude:// link into Claude Desktop.
+    case link(URL, Precision)
+    /// A Claude Code session, opened as a click on its row does (its terminal tab or chat).
+    case session(id: String)
 }
 
 /// A Claude Desktop session record (local_*.json): a Cowork task or a scheduled task's run.
@@ -132,10 +165,21 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
         return title
     }
 
-    /// Opens the session in Claude Desktop, the way its own menus do.
+    /// Opens the session's own conversation in Claude Desktop: a Code session the way the app's
+    /// own menus do (claude://code/continue), a Cowork one at /cowork/<id>, the route the app's
+    /// own notifications for it take.
     public var openURL: URL? {
         guard id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil else { return nil }
+        if source == .cowork { return URL(string: "claude://claude.ai/cowork/\(id)") }
         return URL(string: "claude://code/continue?session=\(id)")
+    }
+
+    /// Where the run opens, most exact first: its own conversation, else its job's page, else
+    /// the app's list of scheduled tasks.
+    public func openTarget(task: ScheduledTask?) -> OpenTarget? {
+        if let openURL { return .link(openURL, .run) }
+        if let task, let target = task.openTarget(sessions: []) { return target }
+        return URL(string: "claude://claude.ai/\(ScheduledTask.listPath(source))").map { .link($0, .list) }
     }
 }
 
