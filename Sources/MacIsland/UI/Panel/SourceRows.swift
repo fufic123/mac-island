@@ -24,6 +24,7 @@ struct CoworkRow: View {
             onTap: {
                 model.jobs.markSeen("cowork:\(session.id)")
                 if let url = session.openURL { model.openURL?(url) }
+                else { model.cantOpen?(session.displayTitle, "Cowork session \(session.id) has no link") }
             },
             removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) }
         ) {
@@ -72,6 +73,7 @@ struct ChatRow: View {
             onTap: {
                 model.jobs.markSeen(id)
                 if let url = chat.openURL { model.openURL?(url) }
+                else { model.cantOpen?(chat.displayTitle, "chat \(chat.id) has no link") }
             },
             removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) }
         ) {
@@ -128,7 +130,9 @@ struct ScheduledRunRow: View {
             isHovered: model.hoveredSessionId == id,
             onTap: {
                 model.jobs.markSeen("run:\(run.id)")
-                if let url = run.openURL { model.openURL?(url) }
+                // Its own conversation, else its job's page, else Desktop's scheduled tasks.
+                if let target = model.target(for: run) { model.openTarget?(target) }
+                else { model.cantOpen?(task?.name ?? run.displayTitle, "run \(run.id) has nowhere to open") }
             }
         ) {
             DesktopGlyph(status: status)

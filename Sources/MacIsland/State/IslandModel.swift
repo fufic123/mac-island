@@ -136,6 +136,8 @@ final class IslandModel {
     var isPageDragging = false
     /// Set by the controller: open a link (Claude Desktop, a PR) and fold the island.
     @ObservationIgnored var openURL: ((URL) -> Void)?
+    /// Set by the controller: a click found nothing to open (what, why). Logs it and says so.
+    @ObservationIgnored var cantOpen: ((String, String) -> Void)?
     /// Set by the controller: open a job or run in its app, as exactly as it can (see OpenTarget),
     /// and fold the island.
     @ObservationIgnored var openTarget: ((OpenTarget) -> Void)?

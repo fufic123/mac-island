@@ -16,16 +16,19 @@ enum TerminalFocuser {
         if session.termProgram == "claude-desktop", let id = session.desktopSessionId,
            id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil,
            let url = URL(string: "claude://code/continue?session=\(id)") {
-            NSWorkspace.shared.open(url)
-            log.info("opened Claude Desktop chat")
-            return
+            if NSWorkspace.shared.open(url) {
+                log.info("opened Claude Desktop chat")
+                return
+            }
+            // No app took the link: fall through to the app hosting Claude's process.
+            log.error("Claude Desktop didn't open the chat link")
         }
         // A background job runs under Claude Code's daemon, with no terminal or window: it opens
         // with `claude attach`. Claude Code's record of the process says which job it is.
         let jobId = session.jobId ?? session.pid.flatMap { ClaudeSessionRegistry.record(pid: $0) }
             .flatMap { $0.sessionId == session.id ? $0.jobId : nil }
         if let jobId {
-            if !attach(jobId: jobId) { onFail() }
+            if !attach(jobId: jobId, onFail: onFail) { onFail() }
             return
         }
         let termProgram = session.termProgram ?? session.pid.flatMap(owningBundleId).flatMap(termProgram(forBundle:))
@@ -46,9 +49,14 @@ enum TerminalFocuser {
     /// Opens a background job (`claude --bg`) in a new Terminal window with `claude attach <id>`,
     /// for a job whose session isn't open anywhere. The id comes from a folder name, so only the
     /// short hex shape `claude --bg` prints is accepted, and it reaches AppleScript as an argument.
+    /// False (and `onFail` never runs) for an id that isn't a job's; `onFail` runs when Terminal
+    /// couldn't be driven.
     @discardableResult
-    static func attach(jobId id: String) -> Bool {
-        guard id.range(of: "^[0-9a-f]{6,16}$", options: .regularExpression) != nil else { return false }
+    static func attach(jobId id: String, onFail: @escaping @MainActor () -> Void = {}) -> Bool {
+        guard id.range(of: "^[0-9a-f]{6,16}$", options: .regularExpression) != nil else {
+            log.error("not a job id, nothing to attach: \(id, privacy: .public)")
+            return false
+        }
         let script = """
         on run argv
         tell application "Terminal"
@@ -59,6 +67,7 @@ enum TerminalFocuser {
         """
         runAppleScript(script, argument: id) { ok in
             log.info("attach job in Terminal: \(ok ? "ok" : "failed", privacy: .public)")
+            if !ok { onFail() }
         }
         return true
     }

@@ -83,7 +83,13 @@ final class IslandController {
         store.onSignal = { [weak self] in self?.showPeek(Peek($0)) }
         model.openURL = { [weak self] url in
             // Demo links lead nowhere real: don't open them.
-            if self?.demo == nil { NSWorkspace.shared.open(url) }
+            if self?.demo == nil, !NSWorkspace.shared.open(url) {
+                self?.cantOpen(url.scheme == "claude" ? "Claude Desktop" : url.host() ?? url.absoluteString, "no app opened \(url.scheme ?? "?"):// link")
+            }
+            self?.dismissAfterAction()
+        }
+        model.cantOpen = { [weak self] in
+            self?.cantOpen($0, $1)
             self?.dismissAfterAction()
         }
         model.openJob = { [weak self] in self?.openJob($0) }
@@ -231,17 +237,27 @@ final class IslandController {
         }
     }
 
+    /// A click that found nothing to open still answers: logged, and the island says so.
+    private func cantOpen(_ what: String, _ why: String) {
+        log.error("can't open \(what, privacy: .private): \(why, privacy: .public)")
+        guard demo == nil else { return }
+        showPeek(Peek(kind: .unreachable(project: what)))
+    }
+
     // MARK: Jobs
 
     /// A background job opens where it runs: its own session's terminal when the island knows it,
     /// otherwise `claude attach` in a new Terminal window.
     private func openJob(_ job: BackgroundJob) {
         guard demo == nil else { return dismissAfterAction() }
+        let failed: @MainActor () -> Void = { [weak self] in self?.cantOpen(job.title, "job \(job.id) couldn't be attached") }
         if let session = job.sessionId.flatMap({ store.sessions[$0] }) {
             store.markSeen(sessionId: session.id)
-            TerminalFocuser.focus(session) { TerminalFocuser.attach(jobId: job.id) }
-        } else {
-            TerminalFocuser.attach(jobId: job.id)
+            TerminalFocuser.focus(session) {
+                if !TerminalFocuser.attach(jobId: job.id, onFail: failed) { failed() }
+            }
+        } else if !TerminalFocuser.attach(jobId: job.id, onFail: failed) {
+            failed()
         }
         dismissAfterAction()
     }
@@ -252,9 +268,12 @@ final class IslandController {
         switch target {
         case let .link(url, precision):
             jobsLog.info("open \(precision.rawValue, privacy: .public) link \(url.absoluteString, privacy: .public)\(opens ? "" : " (demo: not opened)", privacy: .public)")
-            if opens { NSWorkspace.shared.open(url) }
+            if opens, !NSWorkspace.shared.open(url) { cantOpen(precision.rawValue, "no app opened \(url.scheme ?? "?"):// link") }
         case let .session(id):
-            guard let session = store.sessions[id] else { return }
+            guard let session = store.sessions[id] else {
+                cantOpen("Session", "session \(id) is no longer open")
+                return dismissAfterAction()
+            }
             jobsLog.info("open cron's session \(id, privacy: .public)\(opens ? "" : " (demo: not opened)", privacy: .public)")
             if opens {
                 store.markSeen(sessionId: id)
