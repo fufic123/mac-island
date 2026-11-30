@@ -420,13 +420,7 @@ enum JobFormat {
 
     /// Waiting time while blocked, run time while working, how long it took once done.
     static func time(_ job: BackgroundJob, now: Date) -> String {
-        let created = job.createdAt ?? job.updatedAt ?? now
-        let updated = job.updatedAt ?? created
-        switch job.state {
-        case .blocked: return Moment.waited(now.timeIntervalSince(updated))
-        case .working: return Clock.format(now.timeIntervalSince(created))
-        case .done, .stopped: return Clock.format(updated.timeIntervalSince(created))
-        }
+        job.state == .blocked ? Moment.waited(job.elapsed(at: now)) : Clock.format(job.elapsed(at: now))
     }
 
     /// The row's second line on the Jobs page and under "No parent".

@@ -229,7 +229,7 @@ enum NoParentItem: Identifiable {
             items.append((JobsStoreRank.rank(status), run.createdAt ?? .distantPast, .run(run)))
         }
         for job in model.jobs.jobs where !sessions.keys.contains(where: job.belongs(to:)) {
-            let at = job.updatedAt ?? job.createdAt ?? .distantPast
+            let at = job.lastActivityAt
             guard job.state == .blocked || job.state == .working || now.timeIntervalSince(at) < recent else { continue }
             items.append((job.needsYou ? 0 : job.state == .working ? 1 : 2, at, .job(job)))
         }

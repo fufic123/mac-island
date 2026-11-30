@@ -63,8 +63,22 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
 
     public var needsYou: Bool { state == .blocked }
 
-    /// The last real activity, for telling whether a removed job has done anything since.
+    /// The last real activity, for telling whether a removed job has done anything since, how old
+    /// it is and how long it has waited.
     public var lastActivityAt: Date { activityAt ?? updatedAt ?? createdAt ?? .distantPast }
+
+    /// The row's clock: how long it has waited while blocked, run while working, or took once
+    /// over. Measured from the last real activity, never from state.json's updatedAt, which the
+    /// daemon rewrites when it restores a job months later.
+    public func elapsed(at now: Date) -> TimeInterval {
+        let last = activityAt ?? updatedAt ?? createdAt ?? now
+        let created = createdAt ?? last
+        return switch state {
+        case .blocked: max(0, now.timeIntervalSince(last))
+        case .working: max(0, now.timeIntervalSince(created))
+        case .done, .stopped: max(0, last.timeIntervalSince(created))
+        }
+    }
 
     public var title: String {
         if let name, !name.isEmpty { return name }
@@ -102,11 +116,11 @@ public enum BackgroundJobs {
                 }
                 job.lastText = last.text
             }
-            let at = job.updatedAt ?? job.createdAt ?? .distantPast
-            guard now.timeIntervalSince(at) < (job.needsYou ? blockedWindow : window) else { continue }
+            // Aged by its last real activity: a restored job's state.json is rewritten today.
+            guard now.timeIntervalSince(job.lastActivityAt) < (job.needsYou ? blockedWindow : window) else { continue }
             jobs.append(job)
         }
-        return jobs.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+        return jobs.sorted { $0.lastActivityAt > $1.lastActivityAt }
     }
 
     public static func parse(_ data: Data, id: String) -> BackgroundJob? {
