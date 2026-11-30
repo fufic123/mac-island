@@ -193,15 +193,18 @@ struct SessionsPanel: View {
 }
 
 /// Something without a Code session above it, for the All page's "No parent" group: Cowork
-/// sessions and scheduled runs that are busy or waiting for you, and jobs whose session isn't open.
+/// sessions, Claude Desktop chats and scheduled runs that are busy or waiting for you, and jobs
+/// whose session isn't open.
 enum NoParentItem: Identifiable {
     case cowork(DesktopSession)
+    case chat(DesktopChat)
     case run(DesktopSession)
     case job(BackgroundJob)
 
     var id: String {
         switch self {
         case let .cowork(s): "cowork:\(s.id)"
+        case let .chat(c): "chat:\(c.id)"
         case let .run(s): "run:\(s.id)"
         case let .job(j): "job:\(j.id)"
         }
@@ -219,6 +222,12 @@ enum NoParentItem: Identifiable {
             let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
             guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent else { continue }
             items.append((JobsStoreRank.rank(status), at, .cowork(s)))
+        }
+        // Chats: replying, waiting for you, unread, or settled a moment ago.
+        for chat in model.jobs.chats {
+            let rank = model.jobs.chatRank(chat, at: now)
+            guard rank < 3 || now.timeIntervalSince(chat.lastActivityAt) < recent else { continue }
+            items.append((min(rank, 2), chat.lastActivityAt, .chat(chat)))
         }
         for run in model.jobs.scheduledRuns {
             let status = run.status(at: now)
@@ -238,6 +247,7 @@ enum NoParentItem: Identifiable {
     func view(model: IslandModel, now: Date) -> some View {
         switch self {
         case let .cowork(s): CoworkRow(model: model, session: s, now: now, badge: "Cowork")
+        case let .chat(c): ChatRow(model: model, chat: c, now: now)
         case let .run(s): ScheduledRunRow(model: model, run: s, now: now)
         case let .job(j): JobRow(model: model, job: j, now: now, badge: "Job")
         }

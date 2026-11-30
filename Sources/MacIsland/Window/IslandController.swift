@@ -175,7 +175,8 @@ final class IslandController {
                 store.discoverSubagents()
                 if Preferences.shared.discoverSessions { store.discoverSessions() }
                 let prefs = Preferences.shared
-                model.jobs.refresh(backgroundJobs: prefs.trackJobs, scheduled: prefs.scheduledSources, cowork: prefs.trackCowork)
+                model.jobs.refresh(backgroundJobs: prefs.trackJobs, scheduled: prefs.scheduledSources, cowork: prefs.trackCowork,
+                                   chats: prefs.trackChats)
                 store.save(to: Self.sessionsFile)
                 model.jobs.save(to: Self.jobsSeenFile)
                 let limits = UsageLimits.load()

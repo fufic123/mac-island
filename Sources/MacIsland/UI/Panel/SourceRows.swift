@@ -47,6 +47,63 @@ struct CoworkRow: View {
     }
 }
 
+/// A regular chat in Claude Desktop: replying, waiting for you (amber), an unread reply
+/// (amethyst), or read.
+struct ChatRow: View {
+    let model: IslandModel
+    let chat: DesktopChat
+    let now: Date
+
+    var body: some View {
+        let status = chat.status(at: now)
+        let unread = model.jobs.isUnread(chat, at: now)
+        let id = "chat:\(chat.id)"
+        ItemRow(
+            id: id,
+            title: chat.displayTitle,
+            titleColor: status == .finished && !unread ? Crystal.secondary : Crystal.text,
+            badge: "Chat",
+            subtitle: subtitle(status, unread: unread),
+            subtitleColor: status == .needsYou ? Crystal.amberText : unread ? Crystal.amethystText : Crystal.secondary,
+            time: time(status),
+            timeColor: status == .needsYou ? Crystal.amberText : status == .running ? Crystal.text : Crystal.secondary,
+            isHovered: model.hoveredSessionId == id,
+            onTap: {
+                model.jobs.markSeen(id)
+                if let url = chat.openURL { model.openURL?(url) }
+            }
+        ) {
+            switch status {
+            case .needsYou: Glyph(symbol: "questionmark.bubble", color: Crystal.amber, size: 17)
+            case .running: Equalizer()
+            case .finished:
+                if unread { Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold) }
+                else { Glyph(symbol: "moon", color: Crystal.tertiary, size: 15, weight: .medium) }
+            }
+        }
+    }
+
+    private func subtitle(_ status: DesktopChat.Status, unread: Bool) -> String {
+        switch status {
+        case .needsYou: return "Waiting for you"
+        case .running: return "Replying…"
+        case .finished:
+            if unread, let reply = chat.lastReply { return reply }
+            let at = chat.settledAt ?? chat.lastActivityAt
+            let ago = now.timeIntervalSince(at)
+            return "Replied " + (ago < 3600 ? Clock.ago(ago) : Moment.when(at, now: now))
+        }
+    }
+
+    private func time(_ status: DesktopChat.Status) -> String {
+        switch status {
+        case .needsYou: return Moment.waited(now.timeIntervalSince(chat.settledAt ?? chat.lastActivityAt))
+        case .running: return Clock.format(now.timeIntervalSince(chat.startedAt ?? now))
+        case .finished: return Moment.when(chat.settledAt ?? chat.lastActivityAt, now: now)
+        }
+    }
+}
+
 /// A run of a scheduled task, in the All page's "No parent" group.
 struct ScheduledRunRow: View {
     let model: IslandModel

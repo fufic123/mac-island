@@ -125,6 +125,10 @@ struct SettingsView: View {
                 Text("Cowork tasks in Claude Desktop, on their own page; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("Claude chats", isOn: Binding(get: { prefs.trackChats }, set: { prefs.trackChats = $0 }))
+                Text("Regular chats in Claude Desktop, on the All page: one replying, one whose reply you haven't read yet. Read from Claude Desktop's cache on this Mac, so a reply shows a few seconds late; clicking one opens it in Claude.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Claude Code") {

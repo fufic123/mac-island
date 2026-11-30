@@ -186,9 +186,12 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
 public struct DesktopSnapshot: Sendable, Equatable {
     public var tasks: [ScheduledTask] = []
     public var sessions: [DesktopSession] = []
-    public init(tasks: [ScheduledTask] = [], sessions: [DesktopSession] = []) {
+    /// Regular chats (claude.ai's chat mode), read by DesktopChatReader.
+    public var chats: [DesktopChat] = []
+    public init(tasks: [ScheduledTask] = [], sessions: [DesktopSession] = [], chats: [DesktopChat] = []) {
         self.tasks = tasks
         self.sessions = sessions
+        self.chats = chats
     }
 }
 
