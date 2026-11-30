@@ -43,6 +43,8 @@ struct PanelContent: View {
                     onFocus: { onFocus(selected) },
                     onReply: { onReply(selected.id, $0) }
                 )
+            } else if let run = model.selectedRun {
+                RunResponsePanel(model: model, run: run, now: context.date)
             } else {
                 PagedPanel(model: model, now: context.date, onFocus: onFocus)
             }

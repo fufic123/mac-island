@@ -79,7 +79,7 @@ private struct SettingsView: View {
             }
 
             Section("Claude jobs") {
-                Text("Jobs are scheduled tasks that repeat, from any of these sources. They fill the Jobs page and the clock badges on the collapsed island; one-off tasks are left out.")
+                Text("Jobs are scheduled tasks that repeat, from any of these sources. They fill the Jobs page and the clock on the collapsed island, which blinks while a run's response is unread; one-off tasks are left out.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Claude Desktop scheduled tasks", isOn: Binding(get: { prefs.trackScheduled }, set: { prefs.trackScheduled = $0 }))

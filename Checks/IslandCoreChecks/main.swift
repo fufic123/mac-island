@@ -440,7 +440,8 @@ func runJobChecks() {
     live = badgeRun("r1", task: "nightly", finished: true)
     badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now.addingTimeInterval(5))
     check(badgeStore.badge(at: now).unread == 1 && badgeStore.oldestUnread(at: now)?.key == "run:local_r1",
-          "a recurring run that finishes while watched is unread, so the dial blinks")
+          "a recurring run that finishes while watched is unread, so the clock blinks")
+    check(badgeStore.oldestUnreadRun(at: now)?.id == "local_r1", "the oldest unread run is found to open its response")
     badgeStore.markSeen("run:local_r1", now: now.addingTimeInterval(10))
     check(badgeStore.badge(at: now).unread == 0, "opening the run reads it")
     let seenFile = FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(UUID().uuidString).json")
@@ -451,6 +452,32 @@ func runJobChecks() {
     check(restored.badge(at: now).unread == 0, "read runs stay read across a restart")
     restored.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [badgeRun("n1", task: "nightly", needs: true)]), now: now)
     check(restored.badge(at: now).needsYou && !restored.badge(at: now).running, "a run waiting for you makes the clock amber")
+
+    // A run's response: Claude Desktop's summary from the record, Claude's final message from
+    // the run's transcript once read.
+    let summarized = DesktopActivityReader.parseSession(Data(#"""
+        {"sessionId": "local_s1", "cliSessionId": "55555555-5555-4555-8555-555555555555", "scheduledTaskId": "nightly",
+         "completedTurns": 1, "postTurnSummary": {"status_category": "blocked", "status_detail": "Draft ready",
+         "needs_action": "Pick a title", "summarizes_uuid": "x"}, "turnWrapUp": {"description": "The draft is ready."}}
+        """#.utf8), source: .code)
+    check(summarized?.summary == "Draft ready" && summarized?.needsAction == "Pick a title"
+          && summarized?.wrapUp == "The draft is ready.", "a run's summary, needed action and wrap-up are read")
+    let transcripts = FileManager.default.temporaryDirectory.appendingPathComponent("tr-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: transcripts.appendingPathComponent("-Users-me-api"), withIntermediateDirectories: true)
+    try! (#"{"type":"user","message":{"role":"user","content":"go"},"timestamp":"2026-11-30T10:00:00Z"}"# + "\n"
+          + #"{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Changelog drafted: 6 features."}]},"timestamp":"2026-11-30T10:01:00Z"}"#)
+        .write(to: transcripts.appendingPathComponent("-Users-me-api/55555555-5555-4555-8555-555555555555.jsonl"), atomically: true, encoding: .utf8)
+    let responseStore = JobsStore(jobsRoot: fixtures, desktopBase: fixtures, transcriptsRoot: transcripts)
+    if let summarized {
+        check(responseStore.response(for: summarized) == "The draft is ready.", "before its transcript is read a run shows the wrap-up")
+        responseStore.fetchResponseNow(for: summarized)
+        check(responseStore.response(for: summarized) == "Changelog drafted: 6 features.",
+              "a run's response is Claude's final message from its transcript")
+        var demo = summarized
+        demo.response = "Given"
+        check(responseStore.response(for: demo) == "Given", "a response the record carries comes first")
+    }
+    check(TranscriptScanner.lastMessage(sessionId: "../etc", root: transcripts) == nil, "only a session id is looked up")
 
     // Subagents of subagents name their parent in their metadata.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nest-\(UUID().uuidString)")

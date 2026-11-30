@@ -277,8 +277,8 @@ final class EqualizerView: NSView {
 
 // MARK: - Blink
 
-/// A disc of light that fades in and out slowly, behind the jobs badge while a finished job is
-/// unread. Core Animation plays it; with Reduce Motion it holds still, brighter.
+/// A disc of light that fades in and out slowly, behind the collapsed jobs clock while a finished
+/// run's response is unread. Core Animation plays it; with Reduce Motion it holds still, brighter.
 struct BlinkHalo: View {
     let color: Color
     let diameter: CGFloat

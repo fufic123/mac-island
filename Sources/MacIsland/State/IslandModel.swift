@@ -106,6 +106,7 @@ final class IslandModel {
         didSet {
             if !isExpanded {
                 showsIdle = false
+                selectedRunId = nil
                 page = .all
                 pageDrag = 0
                 isPageDragging = false
@@ -148,8 +149,31 @@ final class IslandModel {
                 showsFullMessage = false
             }
             // Opening a session reads its finished turn.
-            if let selectedSessionId { store.markSeen(sessionId: selectedSessionId) }
+            if let selectedSessionId {
+                store.markSeen(sessionId: selectedSessionId)
+                selectedRunId = nil
+            }
         }
+    }
+    /// Run of a recurring job opened on its response, nil otherwise.
+    var selectedRunId: String? {
+        didSet {
+            // Opening the run reads its response.
+            if let selectedRunId {
+                jobs.markSeen("run:\(selectedRunId)")
+                selectedSessionId = nil
+                if let run = jobs.run(selectedRunId) { jobs.fetchResponse(for: run) }
+            }
+        }
+    }
+
+    /// The run opened on its response, while it's still around.
+    var selectedRun: DesktopSession? { jobs.run(selectedRunId) }
+
+    /// What Claude said at the end of a run: the hooks' copy when the run's Claude Code session
+    /// reported to the island, else the run's record or transcript.
+    func response(for run: DesktopSession) -> String? {
+        run.cliSessionId.flatMap { store.sessions[$0]?.lastMessage } ?? jobs.response(for: run)
     }
     /// The collapsed "+N idle" row was opened.
     var showsIdle = false
@@ -298,8 +322,9 @@ final class IslandModel {
     var showsBar: Bool { hasSessions || jobsBadge.count > 0 || onboarding == .disconnected }
 
     /// With nothing to show the island hides inside the notch. Collapsed, it always has room for
-    /// both outer status dots, so the badges never shift and a dot grows in place; hit-testing
-    /// leaves out a slot whose dot is hidden (see `compactHitInsets`).
+    /// the jobs clock on the left, mirrored by empty room on the right so the badges stay
+    /// centred on the notch; the clock grows in place, and hit-testing leaves out the empty
+    /// room and a hidden clock's slot (see `compactHitInsets`).
     var compactSize: CGSize {
         showsBar
             ? CGSize(width: compactBaseWidth + compactDotRoom * 2, height: notchHeight + Self.notchRimWidth)
@@ -315,33 +340,42 @@ final class IslandModel {
     /// Gap between a badge and the status dot beyond it.
     static let compactDotGap: CGFloat = 6
 
-    /// Width one outer status dot adds on its side.
+    /// Width the jobs clock adds on its side (and the same again on the other).
     var compactDotRoom: CGFloat { compactBadgeDiameter + Self.compactDotGap }
 
-    /// Recurring jobs and their runs as the collapsed badges see them.
+    /// Recurring jobs and their runs as the collapsed clock sees them.
     var jobsBadge: (count: Int, needsYou: Bool, unread: Int, running: Bool) { jobs.badge(at: clock) }
 
-    /// Left outer slot: a clock while there are recurring jobs. Amber when a run needs you,
-    /// emerald while a run is under way, neutral otherwise; nil hides it.
+    /// The outer slot: a clock while there are recurring jobs. Amber when a run needs you,
+    /// amethyst while a finished run's response is unread, emerald while a run is under way,
+    /// neutral otherwise; nil hides it.
     var jobsClockGem: Gem? {
         let badge = jobsBadge
         guard badge.count > 0 else { return nil }
         if badge.needsYou { return .amber }
+        if badge.unread > 0 { return .amethyst }
         return badge.running ? .emerald : .obsidian
     }
 
-    /// Right outer slot: how many finished runs haven't been opened; hidden at 0.
-    var unreadJobs: Int { jobsBadge.unread }
+    /// A finished run's response hasn't been read: the clock blinks (a steady glow with Reduce
+    /// Motion) and opening the island shows that response.
+    var hasUnreadJobResponse: Bool { jobsBadge.unread > 0 }
 
-    /// Frozen brightness of the unread badge's blink, for the screenshot renderer (layer
-    /// animations don't show in an offscreen capture).
+    /// Frozen brightness of the clock's blink, for the screenshot renderer (layer animations
+    /// don't show in an offscreen capture).
     @ObservationIgnored var staticBlinkLevel: Double = 1
 
-    /// Collapsed, the part of each outer slot to leave out of hover and clicks while its badge
-    /// is hidden, so empty menu bar beside the island keeps working.
+    /// Collapsed, the parts beside the island to leave out of hover and clicks: the clock's slot
+    /// while it's hidden, and the empty room on the right, so the menu bar there keeps working.
     var compactHitInsets: (leading: CGFloat, trailing: CGFloat) {
         guard mode == .compact, showsBar else { return (0, 0) }
-        return (jobsClockGem == nil ? compactDotRoom : 0, unreadJobs == 0 ? compactDotRoom : 0)
+        return (jobsClockGem == nil ? compactDotRoom : 0, compactDotRoom)
+    }
+
+    /// Opening the collapsed island goes straight to an unread run's response, unless someone
+    /// waits for the user (that comes first).
+    var opensJobResponse: Bool {
+        hasUnreadJobResponse && !store.needsAttention && store.pendingDecisions.isEmpty && (onboarding == nil || onboarding == .waiting)
     }
 
     /// Opens the island on the list, as hovering does.
@@ -354,14 +388,25 @@ final class IslandModel {
     func openJobs() {
         peek = nil
         selectedSessionId = nil
+        selectedRunId = nil
         isExpanded = true
         page = pages.contains(.jobs) ? .jobs : .all
     }
 
-    /// From the unread badge: the Jobs page, whose Recent runs hold the finished run that has
-    /// waited longest to be opened.
+    /// The response of the finished run that has waited longest to be read, which reads it;
+    /// the Jobs page when there's none.
     func openOldestUnreadJob() {
-        openJobs()
+        guard let run = jobs.oldestUnreadRun(at: clock) else { return openJobs() }
+        peek = nil
+        page = pages.contains(.jobs) ? .jobs : .all
+        selectedRunId = run.id
+        isExpanded = true
+    }
+
+    /// Back from a run's response to the Jobs page.
+    func closeRun() {
+        selectedRunId = nil
+        if pages.contains(.jobs) { show(page: .jobs) }
     }
 
     var peekSize: CGSize {

@@ -66,6 +66,23 @@ public enum TranscriptScanner {
         return result
     }
 
+    /// Claude's final message in one session's transcript, looked up by session id across the
+    /// project folders; nil while the last turn hasn't ended or when there's no such transcript.
+    public static func lastMessage(sessionId: String, root: URL = root) -> String? {
+        guard UUID(uuidString: sessionId) != nil else { return nil }
+        let fm = FileManager.default
+        guard let projects = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                         options: [.skipsHiddenFiles]) else { return nil }
+        for project in projects {
+            let file = project.appendingPathComponent(sessionId + ".jsonl")
+            guard fm.fileExists(atPath: file.path) else { continue }
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .now
+            guard let state = read(path: file.path, sessionId: sessionId, modified: modified), state.phase == .done else { continue }
+            return state.lastMessage
+        }
+        return nil
+    }
+
     private static func date(_ value: Any?) -> Date? {
         guard let s = value as? String else { return nil }
         return (try? Date(s, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)))

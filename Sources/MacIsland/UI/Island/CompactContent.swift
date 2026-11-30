@@ -2,7 +2,7 @@ import SwiftUI
 import IslandCore
 
 /// Answers one question: "am I needed right now". Glyph on the left, session count on the right,
-/// and beyond them the jobs: a clock while there are any (left) and the unread ones (right).
+/// and beyond the glyph a clock while there are jobs, blinking while a run's response is unread.
 struct CompactContent: View {
     let model: IslandModel
 
@@ -35,7 +35,8 @@ struct CompactContent: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(gem == .obsidian ? Crystal.secondary : Crystal.text)
             }
-            unreadJobs(diameter: diameter)
+            // Room mirroring the clock's, so the badges stay centred on the notch; never hit.
+            Color.clear.frame(width: diameter, height: diameter)
         }
         .padding(.horizontal, margin)
         .frame(height: height)
@@ -44,59 +45,44 @@ struct CompactContent: View {
     /// Popping in and out of its slot; the slot itself is always laid out, so nothing else moves.
     private static let dotTransition = AnyTransition.scale(scale: 0.3).combined(with: .opacity)
 
-    /// A clock while there are jobs: amber when one is blocked, emerald while one runs, neutral
-    /// otherwise. Clicking opens the island on the jobs.
+    /// A clock while there are jobs: amber when one is blocked, amethyst and blinking slowly
+    /// while a finished run's response is unread (a steady glow with Reduce Motion), emerald
+    /// while one runs, neutral otherwise. Clicking opens the unread response, or else the jobs.
     private func jobsClock(diameter: CGFloat) -> some View {
         let gem = model.jobsClockGem
+        let blinks = model.hasUnreadJobResponse
         return ZStack {
             if let gem {
                 Bubble(gem: gem, diameter: diameter) {
-                    // Drawn rather than an SF Symbol, which came out white whatever the tint.
-                    ClockGlyph()
-                        .stroke(gem == .obsidian ? Crystal.secondary : gem.color,
-                                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                        .frame(width: 12, height: 12)
+                    ZStack {
+                        if blinks {
+                            BlinkHalo(color: gem.color, diameter: diameter, staticLevel: model.staticBlinkLevel)
+                                .transition(.opacity)
+                        }
+                        // Drawn rather than an SF Symbol, which came out white whatever the tint.
+                        ClockGlyph()
+                            .stroke(gem == .obsidian ? Crystal.secondary : gem.color,
+                                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                            .frame(width: 12, height: 12)
+                    }
                 }
                 .contentShape(Circle())
-                .onTapGesture { model.openJobs() }
+                .onTapGesture { blinks ? model.openOldestUnreadJob() : model.openJobs() }
                 .accessibilityElement()
-                .accessibilityLabel(gem == .amber ? "Jobs, one needs you" : gem == .emerald ? "Jobs running" : "Jobs")
+                .accessibilityLabel(label(gem: gem, blinks: blinks))
                 .accessibilityAddTraits(.isButton)
                 .transition(Self.dotTransition)
             }
         }
         .frame(width: diameter, height: diameter)
         .animation(Crystal.expand, value: gem)
+        .animation(Crystal.expand, value: blinks)
     }
 
-    /// How many finished jobs you haven't read, on a small clock face, blinking slowly in
-    /// amethyst. Clicking opens the oldest of them.
-    private func unreadJobs(diameter: CGFloat) -> some View {
-        let unread = model.unreadJobs
-        return ZStack {
-            if unread > 0 {
-                Bubble(gem: .amethyst, diameter: diameter) {
-                    ZStack {
-                        BlinkHalo(color: Crystal.amethyst, diameter: diameter, staticLevel: model.staticBlinkLevel)
-                        ClockTicks()
-                            .stroke(Crystal.amethystText.opacity(0.75), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-                            .frame(width: diameter - 4, height: diameter - 4)
-                        Text(unread > 99 ? "99+" : "\(unread)")
-                            .font(.system(size: unread > 99 ? 7.5 : unread > 9 ? 9.5 : 11, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Crystal.text)
-                            .contentTransition(.numericText())
-                    }
-                }
-                .contentShape(Circle())
-                .onTapGesture { model.openOldestUnreadJob() }
-                .accessibilityElement()
-                .accessibilityLabel(unread == 1 ? "1 finished job unread" : "\(unread) finished jobs unread")
-                .accessibilityAddTraits(.isButton)
-                .transition(Self.dotTransition)
-            }
-        }
-        .frame(width: diameter, height: diameter)
-        .animation(Crystal.expand, value: unread)
+    private func label(gem: Gem, blinks: Bool) -> String {
+        if gem == .amber { return "Jobs, one needs you" }
+        if blinks { return "Jobs, a finished run's response is unread" }
+        return gem == .emerald ? "Jobs running" : "Jobs"
     }
 
     @ViewBuilder
@@ -149,23 +135,6 @@ struct Bubble<Content: View>: View {
                 .background(Circle().fill(.black))
                 .overlay(Circle().strokeBorder(tint.opacity(gem == .obsidian ? 0.1 : 0.28), lineWidth: 1))
         }
-    }
-}
-
-/// A clock face without hands: 12 ticks around the rim, the four at the quarters longer.
-struct ClockTicks: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        let outer = min(rect.width, rect.height) / 2
-        for i in 0..<12 {
-            let angle = Double(i) * .pi / 6
-            let inner = outer - (i % 3 == 0 ? 3 : 1.6)
-            let dx = CGFloat(sin(angle)), dy = CGFloat(-cos(angle))
-            p.move(to: CGPoint(x: c.x + dx * inner, y: c.y + dy * inner))
-            p.addLine(to: CGPoint(x: c.x + dx * outer, y: c.y + dy * outer))
-        }
-        return p
     }
 }
 

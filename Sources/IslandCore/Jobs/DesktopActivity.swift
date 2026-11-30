@@ -94,6 +94,15 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
     public var needsInput = false
     public var isArchived = false
     public var completedTurns: Int?
+    /// Claude Desktop's one-line summary of the last turn (postTurnSummary.status_detail).
+    public var summary: String?
+    /// What the summary says the person should do, when anything (postTurnSummary.needs_action).
+    public var needsAction: String?
+    /// Claude Desktop's wrap-up of the last turn (turnWrapUp.description).
+    public var wrapUp: String?
+    /// Claude's final message, when the record carries it (the demo's runs do); real runs have
+    /// it read from their transcript (see JobsStore.response(for:)).
+    public var response: String?
 
     public init(id: String, source: DesktopSource) {
         self.id = id
@@ -196,6 +205,11 @@ public final class DesktopActivityReader: @unchecked Sendable {
         return snapshot
     }
 
+    private static func nonEmpty(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
     private static func children(_ url: URL) -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
                                                         options: [.skipsHiddenFiles])) ?? [])
@@ -240,6 +254,10 @@ public final class DesktopActivityReader: @unchecked Sendable {
         s.needsInput = json["interruptedAwaitingPerson"] as? Bool ?? false
         s.isArchived = json["isArchived"] as? Bool ?? false
         s.completedTurns = (json["completedTurns"] as? NSNumber)?.intValue
+        let summary = json["postTurnSummary"] as? [String: Any]
+        s.summary = nonEmpty(summary?["status_detail"])
+        s.needsAction = nonEmpty(summary?["needs_action"])
+        s.wrapUp = nonEmpty((json["turnWrapUp"] as? [String: Any])?["description"])
         return s
     }
 }
