@@ -42,12 +42,13 @@ struct SessionsPanel: View {
                 ForEach(sessions) { row($0, height: 56, radius: 16, mixed: mixed) }
                     .padding(.top, 8)
             }
-            if mode == .collapse, !quiet.isEmpty {
-                idleToggle(count: quiet.count)
-            }
             if !orphans.isEmpty {
                 groupTitle("No parent", color: Crystal.secondary)
                 ForEach(orphans) { $0.view(model: model, now: now) }
+            }
+            // The idle fold always closes the list, after every group.
+            if mode == .collapse, !quiet.isEmpty {
+                idleToggle(count: quiet.count)
             }
             if model.prefs.showLimits, let limits = model.limits {
                 LimitsFooter(limits: limits.current(at: now), now: now)
