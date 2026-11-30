@@ -46,6 +46,9 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
     public var cwd: String?
     public var createdAt: Date?
     public var updatedAt: Date?
+    /// When it last did something: its timeline's last entry. Claude Code rewrites state.json's
+    /// updatedAt whenever its daemon restores the job, so that alone isn't news.
+    public var activityAt: Date?
     /// The job's own Claude Code session.
     public var sessionId: String?
     /// The conversation it was started from or resumes.
@@ -59,6 +62,9 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
     }
 
     public var needsYou: Bool { state == .blocked }
+
+    /// The last real activity, for telling whether a removed job has done anything since.
+    public var lastActivityAt: Date { activityAt ?? updatedAt ?? createdAt ?? .distantPast }
 
     public var title: String {
         if let name, !name.isEmpty { return name }
@@ -88,8 +94,12 @@ public enum BackgroundJobs {
         for dir in dirs {
             guard let data = fm.contents(atPath: dir.appendingPathComponent("state.json").path),
                   var job = parse(data, id: dir.lastPathComponent) else { continue }
+            job.activityAt = job.updatedAt
             if let last = lastTimelineEntry(dir.appendingPathComponent("timeline.jsonl")) {
-                if let at = last.at, at > (job.updatedAt ?? .distantPast) { job.updatedAt = at }
+                if let at = last.at {
+                    job.activityAt = at
+                    if at > (job.updatedAt ?? .distantPast) { job.updatedAt = at }
+                }
                 job.lastText = last.text
             }
             let at = job.updatedAt ?? job.createdAt ?? .distantPast

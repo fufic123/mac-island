@@ -167,7 +167,8 @@ final class IslandModel {
         // Leaving a row slid open on Remove closes it.
         didSet { if removingSessionId != nil, hoveredSessionId != removingSessionId { removingSessionId = nil } }
     }
-    /// Session row whose ✕ was clicked: slid left on its Remove button, which removes the session.
+    /// Row (a session, job, chat or Cowork session) whose ✕ was clicked: slid left on its Remove
+    /// button, which removes it from the island.
     /// One row at a time; clicking elsewhere, leaving the row, scrolling or turning the page closes it.
     var removingSessionId: String?
     /// Width of the Remove button the row slides away from.

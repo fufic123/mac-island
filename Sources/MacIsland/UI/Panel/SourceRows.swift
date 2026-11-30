@@ -24,7 +24,8 @@ struct CoworkRow: View {
             onTap: {
                 model.jobs.markSeen("cowork:\(session.id)")
                 if let url = session.openURL { model.openURL?(url) }
-            }
+            },
+            removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) }
         ) {
             DesktopGlyph(status: status)
         }
@@ -71,7 +72,8 @@ struct ChatRow: View {
             onTap: {
                 model.jobs.markSeen(id)
                 if let url = chat.openURL { model.openURL?(url) }
-            }
+            },
+            removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) }
         ) {
             switch status {
             case .needsYou: Glyph(symbol: "questionmark.bubble", color: Crystal.amber, size: 17)
@@ -155,7 +157,8 @@ struct JobRow: View {
             time: JobFormat.time(job, now: now),
             timeColor: job.needsYou ? Crystal.amberText : job.state == .working ? Crystal.text : Crystal.secondary,
             isHovered: model.hoveredSessionId == id,
-            onTap: { actions.openJob(job) }
+            onTap: { actions.openJob(job) },
+            removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) }
         ) {
             JobGlyph(state: job.state)
         } kids: {

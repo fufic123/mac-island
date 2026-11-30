@@ -147,7 +147,6 @@ struct SessionsPanel: View {
             radius: radius,
             isHovered: model.hoveredSessionId == session.id,
             showsCost: model.prefs.showCost,
-            isRemoving: model.removingSessionId == session.id,
             onFocus: {
                 // A row slid open on Remove: a click on it just closes it again.
                 if model.removingSessionId != nil {
@@ -161,15 +160,7 @@ struct SessionsPanel: View {
                     onFocus(session)
                 }
             },
-            onToggleRemove: {
-                model.removingSessionId = model.removingSessionId == session.id ? nil : session.id
-            },
-            onRemove: {
-                withAnimation(Crystal.collapse) {
-                    model.store.dismiss(sessionId: session.id)
-                    model.removingSessionId = nil
-                }
-            },
+            removal: RowRemoval(model: model, id: session.id) { model.store.dismiss(sessionId: session.id) },
             badge: mixed ? (session.termProgram == "claude-desktop" ? "Desktop" : "CLI") : nil,
             jobs: scope == .all ? model.jobs.jobs(of: session.id) : [],
             actions: TreeActions(model: model)

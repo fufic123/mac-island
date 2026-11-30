@@ -30,6 +30,13 @@ public final class JobsStore {
     /// arrived), oldest first. Runs found already finished, as at launch, never report.
     @ObservationIgnored public var onReport: (([Item]) -> Void)?
     @ObservationIgnored private var lastSaved: Data?
+    /// Background jobs, chats and Cowork sessions removed from the island by hand ("job:<id>",
+    /// "chat:<id>", "cowork:<id>"), with when. One comes back once it does something new.
+    public private(set) var dismissed: [String: Date] = [:]
+    /// Keys of everything the last load found, removed or not, so a removal is kept while its
+    /// item is still around.
+    @ObservationIgnored private var present: Set<String> = []
+    @ObservationIgnored private var hasLoaded = false
 
     @ObservationIgnored private let reader: DesktopActivityReader
     @ObservationIgnored private let chatReader: DesktopChatReader
@@ -77,6 +84,25 @@ public final class JobsStore {
 
     /// Replaces everything at once; also how checks and demo screenshots fill the store.
     public func load(jobs: [BackgroundJob], snapshot: DesktopSnapshot, now: Date = .now) {
+        var dismissed = self.dismissed
+        var present: Set<String> = []
+        // Removed ones stay out until they do something after the removal.
+        func shows(_ key: String, activity: Date) -> Bool {
+            present.insert(key)
+            guard let at = dismissed[key] else { return true }
+            guard activity > at else { return false }
+            dismissed[key] = nil
+            return true
+        }
+        let jobs = jobs.filter { shows("job:" + $0.id, activity: $0.lastActivityAt) }
+        var snapshot = snapshot
+        snapshot.chats = snapshot.chats.filter { shows("chat:" + $0.id, activity: $0.lastTurnAt) }
+        for s in snapshot.sessions where s.source == .cowork && s.scheduledTaskId == nil {
+            _ = shows("cowork:" + s.id, activity: Self.activity(s))
+        }
+        self.present = present
+        hasLoaded = true
+        if dismissed != self.dismissed { self.dismissed = dismissed }
         if jobs != self.jobs { self.jobs = jobs }
         let tasks = snapshot.tasks.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         if tasks != self.tasks { self.tasks = tasks }
@@ -195,6 +221,29 @@ public final class JobsStore {
         responses[responseKey(run)] = text
     }
 
+    // MARK: Removing
+
+    /// Removes a background job, chat or Cowork session ("job:<id>", "chat:<id>", "cowork:<id>")
+    /// from the island until it does something new.
+    public func dismiss(_ key: String, now: Date = .now) {
+        dismissed[key] = now
+        jobs.removeAll { "job:" + $0.id == key }
+        chats.removeAll { "chat:" + $0.id == key }
+    }
+
+    /// Removed by hand, with nothing new since.
+    public func isDismissed(_ key: String, activity: Date) -> Bool {
+        dismissed[key].map { activity <= $0 } ?? false
+    }
+
+    private func isDismissed(cowork s: DesktopSession) -> Bool {
+        isDismissed("cowork:" + s.id, activity: Self.activity(s))
+    }
+
+    private static func activity(_ s: DesktopSession) -> Date {
+        s.lastActivityAt ?? s.createdAt ?? .distantPast
+    }
+
     /// The person opened the job's row or jumped to it.
     public func markSeen(_ key: String, now: Date = .now) {
         seenAt[key] = now
@@ -202,7 +251,10 @@ public final class JobsStore {
 
     public func save(to url: URL) {
         let week = Date.now.addingTimeInterval(-8 * 24 * 3600)
-        let saved = Saved(seenAt: seenAt.filter { $0.value > week }, active: Array(seenActive).sorted())
+        // A removal is kept while its item is still around (a job blocked for weeks can be
+        // restored by Claude Code at any time), and a week after it's gone.
+        let removed = hasLoaded ? dismissed.filter { $0.value > week || present.contains($0.key) } : dismissed
+        let saved = Saved(seenAt: seenAt.filter { $0.value > week }, active: Array(seenActive).sorted(), dismissed: removed)
         guard let data = try? JSONEncoder().encode(saved), data != lastSaved else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if (try? data.write(to: url, options: .atomic)) != nil { lastSaved = data }
@@ -213,17 +265,19 @@ public final class JobsStore {
         lastSaved = data
         seenAt = saved.seenAt
         seenActive = Set(saved.active)
+        dismissed = saved.dismissed ?? [:]
     }
 
     private struct Saved: Codable {
         var seenAt: [String: Date]
         var active: [String]
+        var dismissed: [String: Date]?
     }
 
     /// Cowork sessions, needing you first, then most recently active.
     public func coworkSessions(at now: Date = .now) -> [DesktopSession] {
         desktop.filter { s in
-            s.source == .cowork && s.scheduledTaskId == nil
+            s.source == .cowork && s.scheduledTaskId == nil && !isDismissed(cowork: s)
                 && (s.needsInput || now.timeIntervalSince(s.lastActivityAt ?? s.createdAt ?? .distantPast) < Self.coworkWindow)
         }
         .sorted { Self.order($0, $1, now: now) }
@@ -293,7 +347,8 @@ public final class JobsStore {
     }
 
     public func needsYou(at now: Date = .now) -> Bool {
-        jobs.contains(where: \.needsYou) || desktop.contains { $0.status(at: now) == .needsYou }
+        jobs.contains(where: \.needsYou)
+            || desktop.contains { $0.status(at: now) == .needsYou && !($0.source == .cowork && isDismissed(cowork: $0)) }
             || chats.contains { $0.status(at: now) == .needsYou }
     }
 

@@ -560,6 +560,43 @@ func runJobChecks() {
     check(restored.badge(at: now).needsYou && !restored.badge(at: now).running, "a run waiting for you makes the clock amber")
     check(restored.light(at: now) == .needsYou, "a run waiting for you lights the clock amber")
 
+    // Removing a background job, chat or Cowork session from the island: it stays out across
+    // restarts and comes back only after new activity, not when Claude Code rewrites its state.
+    var removedJob = BackgroundJob(id: "rm1")
+    removedJob.state = .blocked
+    removedJob.activityAt = now.addingTimeInterval(-90 * 24 * 3600)
+    removedJob.updatedAt = now.addingTimeInterval(-60)
+    var removedChat = DesktopChat(id: "chat-rm")
+    removedChat.settledAt = now.addingTimeInterval(-600)
+    var removedCowork = DesktopSession(id: "local_cw", source: .cowork)
+    removedCowork.needsInput = true
+    removedCowork.lastActivityAt = now.addingTimeInterval(-300)
+    let removals = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+    removals.load(jobs: [removedJob], snapshot: DesktopSnapshot(sessions: [removedCowork], chats: [removedChat]), now: now)
+    removals.dismiss("job:rm1", now: now)
+    removals.dismiss("chat:chat-rm", now: now)
+    removals.dismiss("cowork:local_cw", now: now)
+    check(removals.jobs.isEmpty && removals.chats.isEmpty && removals.coworkSessions(at: now).isEmpty && !removals.needsYou(at: now),
+          "a removed job, chat or Cowork session leaves the island at once and stops asking for you")
+    var restarted = removedJob
+    restarted.updatedAt = now.addingTimeInterval(30)
+    removals.load(jobs: [restarted], snapshot: DesktopSnapshot(sessions: [removedCowork], chats: [removedChat]), now: now.addingTimeInterval(30))
+    check(removals.jobs.isEmpty && removals.chats.isEmpty, "a removed job stays out when only its state file is rewritten")
+    let removedFile = FileManager.default.temporaryDirectory.appendingPathComponent("removed-\(UUID().uuidString).json")
+    removals.save(to: removedFile)
+    let relaunched = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+    relaunched.restore(from: removedFile)
+    relaunched.load(jobs: [restarted], snapshot: DesktopSnapshot(sessions: [removedCowork], chats: [removedChat]), now: now.addingTimeInterval(60))
+    check(relaunched.jobs.isEmpty && relaunched.chats.isEmpty && relaunched.coworkSessions(at: now).isEmpty,
+          "removals survive a restart")
+    var active = restarted
+    active.activityAt = now.addingTimeInterval(120)
+    var replied = removedChat
+    replied.lastPromptAt = now.addingTimeInterval(120)
+    relaunched.load(jobs: [active], snapshot: DesktopSnapshot(chats: [replied]), now: now.addingTimeInterval(130))
+    check(relaunched.jobs.map(\.id) == ["rm1"] && relaunched.chats.map(\.id) == ["chat-rm"] && relaunched.dismissed["cowork:local_cw"] != nil,
+          "a removed job or chat comes back once it does something new")
+
     // The clock's light, most urgent first: needs you, unread, running, idle; none without jobs.
     check(JobsLight(count: 0, needsYou: true, unread: 2, running: true) == nil, "no recurring jobs, no clock")
     check(JobsLight(count: 1, needsYou: true, unread: 2, running: true) == .needsYou, "needing you beats an unread report")

@@ -32,20 +32,24 @@ struct ItemRow<Glyph: View, Kids: View>: View {
     var height: CGFloat = 52
     let isHovered: Bool
     let onTap: () -> Void
+    /// The ✕ and right-click Remove; nil where the row can't be removed.
+    var removal: RowRemoval?
     let glyph: Glyph
     let kids: Kids
 
     init(id: String, title: String, titleColor: Color = Crystal.text, badge: String? = nil, subtitle: String,
          subtitleColor: Color = Crystal.secondary, time: String, timeColor: Color = Crystal.text, height: CGFloat = 52,
-         isHovered: Bool, onTap: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph, @ViewBuilder kids: () -> Kids) {
+         isHovered: Bool, onTap: @escaping () -> Void, removal: RowRemoval? = nil,
+         @ViewBuilder glyph: () -> Glyph, @ViewBuilder kids: () -> Kids) {
         self.init(id: id, title: title, titleColor: titleColor, badge: badge,
                   richSubtitle: Text(subtitle).foregroundColor(subtitleColor), time: time, timeColor: timeColor,
-                  height: height, isHovered: isHovered, onTap: onTap, glyph: glyph, kids: kids)
+                  height: height, isHovered: isHovered, onTap: onTap, removal: removal, glyph: glyph, kids: kids)
     }
 
     init(id: String, title: String, titleColor: Color = Crystal.text, badge: String? = nil, richSubtitle: Text,
          time: String, timeColor: Color = Crystal.text, height: CGFloat = 52,
-         isHovered: Bool, onTap: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph, @ViewBuilder kids: () -> Kids) {
+         isHovered: Bool, onTap: @escaping () -> Void, removal: RowRemoval? = nil,
+         @ViewBuilder glyph: () -> Glyph, @ViewBuilder kids: () -> Kids) {
         self.id = id
         self.title = title
         self.titleColor = titleColor
@@ -56,6 +60,7 @@ struct ItemRow<Glyph: View, Kids: View>: View {
         self.height = height
         self.isHovered = isHovered
         self.onTap = onTap
+        self.removal = removal
         self.glyph = glyph()
         self.kids = kids()
     }
@@ -84,6 +89,7 @@ struct ItemRow<Glyph: View, Kids: View>: View {
                     .foregroundStyle(timeColor)
                     .lineLimit(1)
                     .fixedSize()
+                if isHovered, let removal { RowRemoveButton(removal: removal) }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: height)
@@ -92,8 +98,12 @@ struct ItemRow<Glyph: View, Kids: View>: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(isHovered ? Crystal.rowHover : .clear))
         .glassEdge(RoundedRectangle(cornerRadius: 14, style: .continuous), strength: 0.6, visible: isHovered)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
+        .onTapGesture {
+            // A row slid open on Remove: a click on a row just closes it again.
+            if let removal, removal.isAnyRemoving { removal.close() } else { onTap() }
+        }
         .pointingHand()
+        .removable(removal, radius: 14)
         .reportsRowFrame(id)
     }
 }
@@ -101,17 +111,17 @@ struct ItemRow<Glyph: View, Kids: View>: View {
 extension ItemRow where Kids == EmptyView {
     init(id: String, title: String, titleColor: Color = Crystal.text, badge: String? = nil, subtitle: String,
          subtitleColor: Color = Crystal.secondary, time: String, timeColor: Color = Crystal.text, height: CGFloat = 52,
-         isHovered: Bool, onTap: @escaping () -> Void, @ViewBuilder glyph: () -> Glyph) {
+         isHovered: Bool, onTap: @escaping () -> Void, removal: RowRemoval? = nil, @ViewBuilder glyph: () -> Glyph) {
         self.init(id: id, title: title, titleColor: titleColor, badge: badge, subtitle: subtitle, subtitleColor: subtitleColor,
-                  time: time, timeColor: timeColor, height: height, isHovered: isHovered, onTap: onTap,
+                  time: time, timeColor: timeColor, height: height, isHovered: isHovered, onTap: onTap, removal: removal,
                   glyph: glyph, kids: { EmptyView() })
     }
 
     init(id: String, title: String, titleColor: Color = Crystal.text, badge: String? = nil, richSubtitle: Text, time: String,
          timeColor: Color = Crystal.text, height: CGFloat = 52, isHovered: Bool, onTap: @escaping () -> Void,
-         @ViewBuilder glyph: () -> Glyph) {
+         removal: RowRemoval? = nil, @ViewBuilder glyph: () -> Glyph) {
         self.init(id: id, title: title, titleColor: titleColor, badge: badge, richSubtitle: richSubtitle, time: time, timeColor: timeColor,
-                  height: height, isHovered: isHovered, onTap: onTap, glyph: glyph, kids: { EmptyView() })
+                  height: height, isHovered: isHovered, onTap: onTap, removal: removal, glyph: glyph, kids: { EmptyView() })
     }
 }
 

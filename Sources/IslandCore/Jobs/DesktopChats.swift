@@ -54,6 +54,12 @@ public struct DesktopChat: Identifiable, Sendable, Equatable {
         [updatedAt, settledAt, lastPromptAt, liveSince, createdAt].compactMap { $0 }.max() ?? .distantPast
     }
 
+    /// The latest turn: a prompt sent, a reply started or settled. Unlike `lastActivityAt` it
+    /// leaves out `updatedAt`, which moves without anything new being said.
+    public var lastTurnAt: Date {
+        [settledAt, lastPromptAt, liveSince, createdAt].compactMap { $0 }.max() ?? lastActivityAt
+    }
+
     /// A reply finished that the person hasn't read in Claude (on any device).
     public var unreadInClaude: Bool {
         guard let settledAt else { return false }
