@@ -19,6 +19,11 @@ public final class JobsStore {
     /// Jobs seen running or blocked; one that finishes without ever being seen busy finished
     /// before the island noticed, so there's nothing new to read.
     @ObservationIgnored private var seenActive: Set<String> = []
+    /// Jobs not finished at the last load: one finished since has just reported.
+    @ObservationIgnored private var unfinished: Set<String> = []
+    /// Called after a load with the runs that just finished and haven't been read (a report
+    /// arrived), oldest first. Runs found already finished, as at launch, never report.
+    @ObservationIgnored public var onReport: (([Item]) -> Void)?
     @ObservationIgnored private var lastSaved: Data?
 
     @ObservationIgnored private let reader: DesktopActivityReader
@@ -78,6 +83,9 @@ public final class JobsStore {
             }
         }
         if seen != seenAt { seenAt = seen }
+        let reported = items.filter { $0.finished && unfinished.contains($0.key) && isUnseen($0) }
+        unfinished = Set(items.filter { !$0.finished }.map(\.key))
+        if !reported.isEmpty { onReport?(reported.sorted { $0.finishedAt < $1.finishedAt }) }
     }
 
     // MARK: Unread and the collapsed clock
@@ -111,6 +119,13 @@ public final class JobsStore {
         let items = items(at: now)
         return (recurringTasks.count, items.contains(where: \.needsYou), items.filter(isUnseen).count,
                 items.contains { !$0.finished && !$0.needsYou })
+    }
+
+    /// The collapsed clock's light, most urgent first: a run waiting for you, then an unread
+    /// response, then a run under way; nil without recurring jobs.
+    public func light(at now: Date) -> JobsLight? {
+        let badge = badge(at: now)
+        return JobsLight(count: badge.count, needsYou: badge.needsYou, unread: badge.unread, running: badge.running)
     }
 
     /// The finished job that has waited longest to be read.
@@ -243,5 +258,17 @@ public final class JobsStore {
         let ra = rank(a.status(at: now)), rb = rank(b.status(at: now))
         if ra != rb { return ra < rb }
         return (a.lastActivityAt ?? .distantPast) > (b.lastActivityAt ?? .distantPast)
+    }
+}
+
+/// What the collapsed jobs clock says, one state at a time. Its colours match the Jobs page's
+/// sections: Action required (amber), Unread (amethyst), Running now (emerald).
+public enum JobsLight: Sendable, Equatable {
+    case needsYou, unread, running, idle
+
+    /// Needs you beats unread, which beats running; nil when there are no recurring jobs.
+    public init?(count: Int, needsYou: Bool, unread: Int, running: Bool) {
+        guard count > 0 else { return nil }
+        if needsYou { self = .needsYou } else if unread > 0 { self = .unread } else if running { self = .running } else { self = .idle }
     }
 }

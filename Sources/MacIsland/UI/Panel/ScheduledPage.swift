@@ -2,10 +2,10 @@ import SwiftUI
 import IslandCore
 
 /// Jobs: recurring scheduled tasks from every source (Claude Desktop's Code tab, Cowork, Claude
-/// Code crons), each with a small badge for its source. What needs the person comes first: runs
-/// waiting for them, finished runs not opened yet, then what runs now. Below that a week strip of
-/// past results and upcoming runs, what's next (folded by default, paused jobs dimmed), and the
-/// last few runs already read. One-off tasks are reminders, not jobs, and stay out.
+/// Code crons), each with a small badge for its source. A week strip of past results and upcoming
+/// runs always sits on top. Under it what needs the person: runs waiting for them, finished runs
+/// not opened yet, then what runs now; then what's next (folded by default, paused jobs dimmed),
+/// and the last few runs already read. One-off tasks are reminders, not jobs, and stay out.
 struct ScheduledPage: View {
     let model: IslandModel
     let now: Date
@@ -25,8 +25,10 @@ struct ScheduledPage: View {
             .sorted { ($0.nextRun(after: now) ?? .distantFuture) < ($1.nextRun(after: now) ?? .distantFuture) }
         let paused = tasks.filter { !$0.enabled }
         let recent = done.filter { !unreadKeys.contains("run:" + $0.id) }.prefix(5)
-        let attention = !waiting.isEmpty || !unread.isEmpty || !running.isEmpty
         VStack(alignment: .leading, spacing: 0) {
+            WeekStrip(tasks: tasks, runs: runs, now: now)
+                .padding(.horizontal, 4)
+                .padding(.top, 4)
             if !waiting.isEmpty {
                 section("Action required", color: Crystal.amberText)
                 ForEach(waiting) { runRow($0) }
@@ -39,9 +41,6 @@ struct ScheduledPage: View {
                 section("Running now", color: Crystal.emerald)
                 ForEach(running) { runRow($0) }
             }
-            WeekStrip(tasks: tasks, runs: runs, now: now)
-                .padding(.horizontal, 4)
-                .padding(.top, attention ? 12 : 4)
             if !upcoming.isEmpty || !paused.isEmpty {
                 upcomingHeader(count: upcoming.count + paused.count, next: upcoming.first?.nextRun(after: now))
                 if model.showsUpcoming {
@@ -234,11 +233,12 @@ struct WeekStrip: View {
                     dayCell(day, offset: offset, marks: marks(on: day, calendar: cal))
                 }
             }
-            HStack(spacing: 12) {
-                legend(Crystal.amethyst, "finished")
-                legend(Crystal.amber, "needed you")
-                legend(Self.stoppedGrey, "stopped")
-                legend(nil, "upcoming")
+            HStack(spacing: 11) {
+                legend(.neededYou, "needed you")
+                legend(.finished, "finished")
+                legend(.running, "running")
+                legend(.stopped, "stopped")
+                legend(.upcoming, "upcoming")
             }
             .font(.system(size: 11))
             .foregroundStyle(Crystal.tertiary)
@@ -253,7 +253,8 @@ struct WeekStrip: View {
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.3)
                 .textCase(.uppercase)
-                .foregroundStyle(offset == 0 ? Crystal.emerald : Crystal.tertiary)
+                // Not green: green dots mean a run under way.
+                .foregroundStyle(offset == 0 ? Crystal.text : Crystal.tertiary)
             Text("\(Calendar.current.component(.day, from: day))")
                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
                 .foregroundStyle(offset < 0 ? Crystal.secondary : Crystal.text)
@@ -281,13 +282,10 @@ struct WeekStrip: View {
         }
     }
 
-    private func legend(_ color: Color?, _ text: String) -> some View {
+    /// The same dot as in the strip, so each colour reads the same in both.
+    private func legend(_ mark: Mark, _ text: String) -> some View {
         HStack(spacing: 4) {
-            if let color {
-                Circle().fill(color).frame(width: 7, height: 7)
-            } else {
-                Circle().strokeBorder(Self.stoppedGrey, lineWidth: 1.5).frame(width: 7, height: 7)
-            }
+            dot(mark)
             Text(text)
         }
     }

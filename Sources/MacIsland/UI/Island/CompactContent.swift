@@ -45,18 +45,24 @@ struct CompactContent: View {
     /// Popping in and out of its slot; the slot itself is always laid out, so nothing else moves.
     private static let dotTransition = AnyTransition.scale(scale: 0.3).combined(with: .opacity)
 
-    /// A clock while there are jobs: amber when one is blocked, amethyst and blinking slowly
-    /// while a finished run's response is unread (a steady glow with Reduce Motion), emerald
-    /// while one runs, neutral otherwise. Clicking opens the unread response, or else the jobs.
+    /// A clock while there are jobs, lit like the Jobs page's sections (see JobsLight): a steady
+    /// amber glow when a run needs you, amethyst and blinking slowly while a finished run's
+    /// response is unread (a steady glow with Reduce Motion), a faint emerald glow while one
+    /// runs, neutral otherwise. Clicking opens the unread response, or else the jobs.
     private func jobsClock(diameter: CGFloat) -> some View {
         let gem = model.jobsClockGem
-        let blinks = model.hasUnreadJobResponse
+        // Only the unread state blinks: a run needing you outranks it and glows steadily.
+        let blinks = gem == .amethyst
         return ZStack {
             if let gem {
                 Bubble(gem: gem, diameter: diameter) {
                     ZStack {
                         if blinks {
                             BlinkHalo(color: gem.color, diameter: diameter, staticLevel: model.staticBlinkLevel)
+                                .transition(.opacity)
+                        } else if let glow = Self.glow(gem) {
+                            Circle().fill(gem.color.opacity(glow))
+                                .frame(width: diameter, height: diameter)
                                 .transition(.opacity)
                         }
                         // Drawn rather than an SF Symbol, which came out white whatever the tint.
@@ -77,6 +83,16 @@ struct CompactContent: View {
         .frame(width: diameter, height: diameter)
         .animation(Crystal.expand, value: gem)
         .animation(Crystal.expand, value: blinks)
+    }
+
+    /// Steady glow inside the clock's circle, by state; none at rest.
+    private static func glow(_ gem: Gem) -> Double? {
+        switch gem {
+        case .amber: 0.3
+        case .emerald: 0.2
+        case .amethyst: 0.42
+        case .obsidian, .ruby: nil
+        }
     }
 
     private func label(gem: Gem, blinks: Bool) -> String {

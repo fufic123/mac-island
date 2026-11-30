@@ -437,11 +437,18 @@ func runJobChecks() {
     badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now)
     check(badgeStore.badge(at: now) == (1, false, 0, true),
           "a recurring job shows the clock; a run under way is running; one finished before the island saw it isn't unread")
+    var reports: [[String]] = []
+    badgeStore.onReport = { reports.append($0.map(\.key)) }
+    check(reports.isEmpty, "runs found already finished never report")
     live = badgeRun("r1", task: "nightly", finished: true)
     badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now.addingTimeInterval(5))
     check(badgeStore.badge(at: now).unread == 1 && badgeStore.oldestUnread(at: now)?.key == "run:local_r1",
           "a recurring run that finishes while watched is unread, so the clock blinks")
     check(badgeStore.oldestUnreadRun(at: now)?.id == "local_r1", "the oldest unread run is found to open its response")
+    check(reports == [["run:local_r1"]], "a run that finishes while watched reports once, so the island can open it")
+    badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now.addingTimeInterval(6))
+    check(reports.count == 1, "a report arrives once, not on every load")
+    check(badgeStore.light(at: now) == .unread, "an unread report lights the clock amethyst")
     badgeStore.markSeen("run:local_r1", now: now.addingTimeInterval(10))
     check(badgeStore.badge(at: now).unread == 0, "opening the run reads it")
     let seenFile = FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(UUID().uuidString).json")
@@ -452,6 +459,25 @@ func runJobChecks() {
     check(restored.badge(at: now).unread == 0, "read runs stay read across a restart")
     restored.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [badgeRun("n1", task: "nightly", needs: true)]), now: now)
     check(restored.badge(at: now).needsYou && !restored.badge(at: now).running, "a run waiting for you makes the clock amber")
+    check(restored.light(at: now) == .needsYou, "a run waiting for you lights the clock amber")
+
+    // The clock's light, most urgent first: needs you, unread, running, idle; none without jobs.
+    check(JobsLight(count: 0, needsYou: true, unread: 2, running: true) == nil, "no recurring jobs, no clock")
+    check(JobsLight(count: 1, needsYou: true, unread: 2, running: true) == .needsYou, "needing you beats an unread report")
+    check(JobsLight(count: 1, needsYou: false, unread: 1, running: true) == .unread, "an unread report beats a run under way")
+    check(JobsLight(count: 1, needsYou: false, unread: 0, running: true) == .running, "a run under way is running")
+    check(JobsLight(count: 2, needsYou: false, unread: 0, running: false) == .idle, "nothing happening is idle")
+    // A run that waited for you, was opened and then finished reports again and is unread.
+    let flow = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
+    var flowReports = 0
+    flow.onReport = { _ in flowReports += 1 }
+    flow.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [badgeRun("w1", task: "nightly", needs: true)]), now: now)
+    check(flow.light(at: now) == .needsYou, "waiting: amber")
+    flow.markSeen("run:local_w1", now: now.addingTimeInterval(-60))
+    flow.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [badgeRun("w1", task: "nightly", finished: true)]), now: now)
+    check(flow.light(at: now) == .unread && flowReports == 1, "waiting, then finished: no longer amber but unread, and reported")
+    flow.markSeen("run:local_w1", now: now)
+    check(flow.light(at: now) == .idle, "reading the report puts the clock to rest")
 
     // A run's response: Claude Desktop's summary from the record, Claude's final message from
     // the run's transcript once read.

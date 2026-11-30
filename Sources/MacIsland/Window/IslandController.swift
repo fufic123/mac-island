@@ -80,6 +80,8 @@ final class IslandController {
             self?.dismissAfterAction()
         }
         model.openJob = { [weak self] in self?.openJob($0) }
+        model.closeIsland = { [weak self] in self?.dismissAfterAction() }
+        model.jobs.onReport = { [weak self] in self?.openReport($0) }
 
         layout()
         panel.orderFrontRegardless()
@@ -107,6 +109,7 @@ final class IslandController {
             MainActor.assumeIsolated { self?.layout() }
         }
         startMouseTracking()
+        startClickTracking()
         if let demo {
             startDemo(demo)
         } else {
@@ -218,6 +221,67 @@ final class IslandController {
             TerminalFocuser.attach(jobId: job.id)
         }
         dismissAfterAction()
+    }
+
+    /// A job run just finished: open the island on the newest report, unless something more
+    /// urgent is on show or the island is already open (the report then stays unread and the
+    /// clock blinks).
+    private func openReport(_ items: [JobsStore.Item]) {
+        guard model.canAutoOpenReport, let newest = items.last else { return }
+        expandWork?.cancel()
+        expandWork = nil
+        collapseWork?.cancel()
+        collapseWork = nil
+        peekWork?.cancel()
+        holdClosedUntilExit = false
+        model.autoOpen(runId: String(newest.key.dropFirst("run:".count)))
+        updateHover()
+    }
+
+    /// Clicks: one outside the island closes a report it opened by itself (left unread); one in
+    /// the report's body reads it. Scrolling the report reads it too.
+    private func startClickTracking() {
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.model.showsAutoOpenedRun else { return }
+                self.model.isExpanded = false
+            }
+        }) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel], handler: { [weak self] event in
+            let isScroll = event.type == .scrollWheel
+            let vertical = abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX)
+            MainActor.assumeIsolated {
+                guard let self, self.model.showsAutoOpenedRun else { return }
+                if isScroll ? vertical : self.isInReportBody(NSEvent.mouseLocation) {
+                    self.model.engageAutoOpenedRun()
+                } else if !isScroll, !self.isInIsland(NSEvent.mouseLocation) {
+                    self.model.isExpanded = false
+                }
+            }
+            return event
+        }) {
+            monitors.append(local)
+        }
+    }
+
+    /// The point (screen coordinates) in the open island, top-left origin; nil outside it.
+    private func islandPoint(_ mouse: NSPoint) -> CGPoint? {
+        guard let geometry else { return nil }
+        let size = model.currentSize
+        let x = mouse.x - (geometry.screenFrame.midX - size.width / 2)
+        let y = geometry.screenFrame.maxY - mouse.y
+        guard x >= 0, x <= size.width, y >= 0, y <= size.height else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+
+    private func isInIsland(_ mouse: NSPoint) -> Bool { islandPoint(mouse) != nil }
+
+    /// Below the header (back, open and close buttons), where the response is.
+    private func isInReportBody(_ mouse: NSPoint) -> Bool {
+        guard let point = islandPoint(mouse) else { return false }
+        return point.y > model.notchHeight
     }
 
     // MARK: Reply

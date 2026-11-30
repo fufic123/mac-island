@@ -114,6 +114,12 @@ final class Preferences {
         didSet { defaults.set(trackCowork, forKey: "trackCowork") }
     }
 
+    /// A finished job run's report opens the island on its response by itself, and stays open
+    /// until closed.
+    var openJobReports: Bool {
+        didSet { defaults.set(openJobReports, forKey: "openJobReports") }
+    }
+
     /// Opens the app at login. Mirrors the login item's state; setting it registers or unregisters.
     var openAtLogin: Bool {
         didSet {
@@ -137,6 +143,7 @@ final class Preferences {
         trackCowork = defaults.object(forKey: "trackCowork") as? Bool ?? true
         trackCoworkScheduled = defaults.object(forKey: "trackCoworkScheduled") as? Bool ?? true
         trackCliCrons = defaults.object(forKey: "trackCliCrons") as? Bool ?? true
+        openJobReports = defaults.object(forKey: "openJobReports") as? Bool ?? true
         openAtLogin = LoginItem.isEnabled
     }
 }

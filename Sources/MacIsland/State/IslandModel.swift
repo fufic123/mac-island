@@ -158,14 +158,31 @@ final class IslandModel {
     /// Run of a recurring job opened on its response, nil otherwise.
     var selectedRunId: String? {
         didSet {
-            // Opening the run reads its response.
+            // Opening the run reads its response, unless the island opened it by itself.
             if let selectedRunId {
-                jobs.markSeen("run:\(selectedRunId)")
+                if selectedRunId != autoOpenedRunId {
+                    autoOpenedRunId = nil
+                    jobs.markSeen("run:\(selectedRunId)")
+                }
                 selectedSessionId = nil
                 if let run = jobs.run(selectedRunId) { jobs.fetchResponse(for: run) }
+            } else {
+                autoOpenedRunId = nil
             }
         }
     }
+
+    /// A run whose report just arrived, opened by the island itself: it stays open until the
+    /// person closes it, and stays unread unless they click or scroll in it.
+    var autoOpenedRunId: String?
+
+    /// The island is showing a report it opened by itself, not yet engaged with.
+    var showsAutoOpenedRun: Bool {
+        isExpanded && autoOpenedRunId != nil && selectedRunId == autoOpenedRunId
+    }
+
+    /// Set by the controller: folds the island and keeps it shut until the cursor leaves.
+    @ObservationIgnored var closeIsland: (() -> Void)?
 
     /// The run opened on its response, while it's still around.
     var selectedRun: DesktopSession? { jobs.run(selectedRunId) }
@@ -206,7 +223,8 @@ final class IslandModel {
     var onboardingError: String?
 
     /// The connect and jq screens stay open until answered, wherever the cursor goes.
-    var isPinnedOpen: Bool { onboarding == .installJQ || onboarding == .connect }
+    /// So does a job report the island opened by itself, until it's closed or read.
+    var isPinnedOpen: Bool { onboarding == .installJQ || onboarding == .connect || showsAutoOpenedRun }
 
     init(store: SessionStore, jobs: JobsStore = JobsStore()) {
         self.store = store
@@ -346,20 +364,21 @@ final class IslandModel {
     /// Recurring jobs and their runs as the collapsed clock sees them.
     var jobsBadge: (count: Int, needsYou: Bool, unread: Int, running: Bool) { jobs.badge(at: clock) }
 
-    /// The outer slot: a clock while there are recurring jobs. Amber when a run needs you,
-    /// amethyst while a finished run's response is unread, emerald while a run is under way,
-    /// neutral otherwise; nil hides it.
-    var jobsClockGem: Gem? {
-        let badge = jobsBadge
-        guard badge.count > 0 else { return nil }
-        if badge.needsYou { return .amber }
-        if badge.unread > 0 { return .amethyst }
-        return badge.running ? .emerald : .obsidian
-    }
+    /// The collapsed clock's state (see JobsLight); nil hides it.
+    var jobsLight: JobsLight? { jobs.light(at: clock) }
 
-    /// A finished run's response hasn't been read: the clock blinks (a steady glow with Reduce
-    /// Motion) and opening the island shows that response.
-    var hasUnreadJobResponse: Bool { jobsBadge.unread > 0 }
+    /// The outer slot: a clock while there are recurring jobs, lit like the Jobs page's sections.
+    /// Amber when a run needs you, amethyst while a finished run's response is unread, emerald
+    /// while a run is under way, neutral otherwise; nil hides it.
+    var jobsClockGem: Gem? {
+        switch jobsLight {
+        case .needsYou?: .amber
+        case .unread?: .amethyst
+        case .running?: .emerald
+        case .idle?: .obsidian
+        case nil: nil
+        }
+    }
 
     /// Frozen brightness of the clock's blink, for the screenshot renderer (layer animations
     /// don't show in an offscreen capture).
@@ -375,7 +394,7 @@ final class IslandModel {
     /// Opening the collapsed island goes straight to an unread run's response, unless someone
     /// waits for the user (that comes first).
     var opensJobResponse: Bool {
-        hasUnreadJobResponse && !store.needsAttention && store.pendingDecisions.isEmpty && (onboarding == nil || onboarding == .waiting)
+        jobsLight == .unread && !store.needsAttention && store.pendingDecisions.isEmpty && (onboarding == nil || onboarding == .waiting)
     }
 
     /// Opens the island on the list, as hovering does.
@@ -401,6 +420,32 @@ final class IslandModel {
         page = pages.contains(.jobs) ? .jobs : .all
         selectedRunId = run.id
         isExpanded = true
+    }
+
+    /// A report may open by itself only when nothing more urgent is on show: no one waiting for
+    /// the user, no open island (it would swap what they're looking at, or flicker between
+    /// reports), no first-run screen.
+    var canAutoOpenReport: Bool {
+        prefs.openJobReports && !isExpanded && !store.needsAttention && store.pendingDecisions.isEmpty
+            && peek?.gem != .amber && (onboarding == nil || onboarding == .waiting)
+    }
+
+    /// Opens a report that just arrived on its response, without reading it.
+    func autoOpen(runId: String) {
+        peek = nil
+        selectedSessionId = nil
+        page = pages.contains(.jobs) ? .jobs : .all
+        autoOpenedRunId = runId
+        selectedRunId = runId
+        isExpanded = true
+    }
+
+    /// A click or scroll in the report the island opened by itself reads it; from then on the
+    /// island behaves as if hovered open.
+    func engageAutoOpenedRun() {
+        guard showsAutoOpenedRun, let id = autoOpenedRunId else { return }
+        jobs.markSeen("run:\(id)")
+        autoOpenedRunId = nil
     }
 
     /// Back from a run's response to the Jobs page.

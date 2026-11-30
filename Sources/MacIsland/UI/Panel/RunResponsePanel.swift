@@ -12,6 +12,7 @@ struct RunResponsePanel: View {
     var body: some View {
         let status = run.status(at: now)
         let task = model.jobs.task(run.scheduledTaskId)
+        let pinned = model.showsAutoOpenedRun
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Button { model.closeRun() } label: {
@@ -32,7 +33,7 @@ struct RunResponsePanel: View {
                 .accessibilityLabel("Back to jobs")
                 Spacer()
                 if let url = run.openURL {
-                    Button { model.openURL?(url) } label: {
+                    Button { model.engageAutoOpenedRun(); model.openURL?(url) } label: {
                         Image(systemName: "arrow.up.forward.app")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Crystal.secondary)
@@ -46,9 +47,26 @@ struct RunResponsePanel: View {
                     .accessibilityLabel("Open the run in Claude Desktop")
                     .padding(.trailing, 10)
                 }
-                Text(ScheduleFormat.duration(run, now: now))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Crystal.secondary)
+                if !pinned {
+                    Text(ScheduleFormat.duration(run, now: now))
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(Crystal.secondary)
+                } else {
+                    // Opened by itself, it stays until closed; closing leaves it unread. The
+                    // duration moves down to the meta line, so the header clears the notch.
+                    Button { model.closeIsland?() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Crystal.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Crystal.button))
+                            .glassEdge(Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHand()
+                    .accessibilityLabel("Close, keep unread")
+                }
             }
             .frame(height: model.notchHeight)
             .padding(.horizontal, 20)
@@ -65,7 +83,7 @@ struct RunResponsePanel: View {
                     .padding(.top, 16)
                     .padding(.bottom, 4)
 
-                    Text(meta(task: task))
+                    Text(meta(task: task, duration: pinned))
                         .font(.system(size: 12))
                         .foregroundStyle(Crystal.tertiary)
                         .padding(.bottom, 12)
@@ -118,9 +136,10 @@ struct RunResponsePanel: View {
         }
     }
 
-    /// "Run of Mon 22:00 · Daily 22:00".
-    private func meta(task: ScheduledTask?) -> String {
-        let parts = ["Run of \(Moment.when(run.createdAt ?? now, now: now))", task?.scheduleSummary]
+    /// "Run of Mon 22:00 · Daily 22:00", with "took 3:12" when the header has no room for it.
+    private func meta(task: ScheduledTask?, duration: Bool) -> String {
+        let parts = ["Run of \(Moment.when(run.createdAt ?? now, now: now))", task?.scheduleSummary,
+                     duration ? "took \(ScheduleFormat.duration(run, now: now))" : nil]
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
 
