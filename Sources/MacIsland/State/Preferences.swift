@@ -114,6 +114,11 @@ final class Preferences {
         didSet { defaults.set(trackCowork, forKey: "trackCowork") }
     }
 
+    /// Claude Desktop's regular chats, on the All page.
+    var trackChats: Bool {
+        didSet { defaults.set(trackChats, forKey: "trackChats") }
+    }
+
     /// A finished job run's report opens the island on its response by itself, and stays open
     /// until closed.
     var openJobReports: Bool {
@@ -165,6 +170,7 @@ final class Preferences {
         trackJobs = defaults.object(forKey: "trackJobs") as? Bool ?? true
         trackScheduled = defaults.object(forKey: "trackScheduled") as? Bool ?? true
         trackCowork = defaults.object(forKey: "trackCowork") as? Bool ?? true
+        trackChats = defaults.object(forKey: "trackChats") as? Bool ?? true
         trackCoworkScheduled = defaults.object(forKey: "trackCoworkScheduled") as? Bool ?? true
         trackCliCrons = defaults.object(forKey: "trackCliCrons") as? Bool ?? true
         openJobReports = defaults.object(forKey: "openJobReports") as? Bool ?? true

@@ -99,9 +99,10 @@ struct SessionsPanel: View {
         let all = model.store.listed
         let quiet = all.filter(\.isQuiet).count
         let mode = model.prefs.idleMode
-        if model.pages.count > 1 {
+        // Chats and background jobs aren't sessions but sit in the list, under "No parent".
+        let orphans = NoParentItem.items(model: model, now: now).count
+        if model.pages.count > 1 || orphans > 0 {
             // Short, as before the tree: it sits in the ear beside the notch, with little room.
-            let orphans = NoParentItem.items(model: model, now: now).count
             let roots = (mode == .show ? all.count : all.count - quiet) + orphans
             return roots == 1 ? "1 active" : "\(roots) active"
         }
@@ -193,15 +194,18 @@ struct SessionsPanel: View {
 }
 
 /// Something without a Code session above it, for the All page's "No parent" group: Cowork
-/// sessions and scheduled runs that are busy or waiting for you, and jobs whose session isn't open.
+/// sessions, Claude Desktop chats and scheduled runs that are busy or waiting for you, and jobs
+/// whose session isn't open.
 enum NoParentItem: Identifiable {
     case cowork(DesktopSession)
+    case chat(DesktopChat)
     case run(DesktopSession)
     case job(BackgroundJob)
 
     var id: String {
         switch self {
         case let .cowork(s): "cowork:\(s.id)"
+        case let .chat(c): "chat:\(c.id)"
         case let .run(s): "run:\(s.id)"
         case let .job(j): "job:\(j.id)"
         }
@@ -221,6 +225,12 @@ enum NoParentItem: Identifiable {
             guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent else { continue }
             items.append((JobsStoreRank.rank(status), at, .cowork(s)))
         }
+        // Chats: replying, waiting for you, unread, or settled a moment ago.
+        for chat in model.jobs.chats {
+            let rank = model.jobs.chatRank(chat, at: now)
+            guard rank < 3 || now.timeIntervalSince(chat.lastActivityAt) < recent else { continue }
+            items.append((min(rank, 2), chat.lastActivityAt, .chat(chat)))
+        }
         for run in model.jobs.scheduledRuns {
             let status = run.status(at: now)
             // A run Claude Code's hooks already show is listed as that session.
@@ -239,6 +249,7 @@ enum NoParentItem: Identifiable {
     func view(model: IslandModel, now: Date) -> some View {
         switch self {
         case let .cowork(s): CoworkRow(model: model, session: s, now: now, badge: "Cowork")
+        case let .chat(c): ChatRow(model: model, chat: c, now: now)
         case let .run(s): ScheduledRunRow(model: model, run: s, now: now)
         case let .job(j): JobRow(model: model, job: j, now: now, badge: "Job")
         }

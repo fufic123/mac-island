@@ -1,0 +1,221 @@
+import Foundation
+
+/// A regular chat in Claude Desktop (claude.ai's chat mode): generating, waiting for an answer
+/// to a question Claude asked, or settled.
+public struct DesktopChat: Identifiable, Sendable, Equatable {
+    public enum Status: Sendable, Equatable { case running, needsYou, finished }
+
+    /// The conversation's uuid.
+    public let id: String
+    public var orgId: String?
+    public var title: String?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+    /// claude.ai's live_status is "running" while Claude generates a reply.
+    public var isLive = false
+    public var liveSince: Date?
+    /// Claude asked something and waits for the person (needs_input).
+    public var needsInput = false
+    /// When the last reply finished (last_settled_at).
+    public var settledAt: Date?
+    /// When the person last read the chat, anywhere (last_read_at).
+    public var readAt: Date?
+    public var isArchived = false
+    /// The last message the person sent, from the chat's cached transcript when Desktop has one.
+    public var lastPromptAt: Date?
+    /// The start of Claude's last reply, from the same transcript.
+    public var lastReply: String?
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    /// A "running" flag older than this is a leftover (Desktop quit mid-reply), not a reply.
+    static let liveLimit: TimeInterval = 60 * 60
+    /// A prompt this long without a settled reply is taken as lost, not pending.
+    static let promptLimit: TimeInterval = 10 * 60
+
+    public func status(at now: Date) -> Status {
+        if needsInput { return .needsYou }
+        if isLive, now.timeIntervalSince(liveSince ?? updatedAt ?? createdAt ?? .distantPast) < Self.liveLimit { return .running }
+        // Sent, and nothing has settled since.
+        if let prompt = lastPromptAt, prompt > (settledAt ?? .distantPast).addingTimeInterval(1),
+           now.timeIntervalSince(prompt) < Self.promptLimit { return .running }
+        return .finished
+    }
+
+    /// When the reply being shown started, for the running clock.
+    public var startedAt: Date? {
+        [liveSince, lastPromptAt].compactMap { $0 }.max() ?? updatedAt
+    }
+
+    /// The latest thing that happened in the chat.
+    public var lastActivityAt: Date {
+        [updatedAt, settledAt, lastPromptAt, liveSince, createdAt].compactMap { $0 }.max() ?? .distantPast
+    }
+
+    /// A reply finished that the person hasn't read in Claude (on any device).
+    public var unreadInClaude: Bool {
+        guard let settledAt else { return false }
+        return readAt.map { $0 < settledAt.addingTimeInterval(-1) } ?? true
+    }
+
+    public var displayTitle: String {
+        guard let title, !title.isEmpty else { return "New chat" }
+        return title
+    }
+
+    /// The chat in Claude Desktop, by the route its own notifications for chats take.
+    public var openURL: URL? {
+        guard id.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "claude://claude.ai/chat/\(id.lowercased())")
+    }
+}
+
+/// Reads Claude Desktop's regular chats from the query cache its web view keeps in IndexedDB
+/// (~/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.blob): the chat
+/// list (titles, live status, when a reply settled and when it was read) and the transcripts
+/// Desktop holds. Desktop rewrites that blob a moment after the cache changes; it is re-read
+/// only when a newer one appears. No permission prompt: it's the app's own support folder.
+public final class DesktopChatReader: @unchecked Sendable {
+    public static let blobRoot = DesktopActivityReader.base
+        .appendingPathComponent("IndexedDB/https_claude.ai_0.indexeddb.blob")
+    private let root: URL
+    private let lock = NSLock()
+    /// Blobs looked at: path → (modified, size, is the query cache).
+    private var looked: [String: (Date, Int, Bool)] = [:]
+    private var last: (path: String, modified: Date, chats: [DesktopChat])?
+    /// Chats untouched for longer are left out.
+    public static let window: TimeInterval = 24 * 3600
+
+    public init(root: URL = blobRoot) {
+        self.root = root
+    }
+
+    public func read(now: Date = .now) -> [DesktopChat] {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        // <root>/<database>/<two hex digits>/<blob number>
+        var files: [(URL, Date, Int)] = []
+        for db in Self.children(root) {
+            for bucket in Self.children(db) {
+                for file in (try? fm.contentsOfDirectory(at: bucket, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [] {
+                    guard let v = try? file.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
+                          let modified = v.contentModificationDate, let size = v.fileSize,
+                          size < 64 << 20, now.timeIntervalSince(modified) < 14 * 86400 else { continue }
+                    files.append((file, modified, size))
+                }
+            }
+        }
+        files.sort { $0.1 > $1.1 }
+        // Every rewrite is a new blob; forget the ones gone.
+        let present = Set(files.map(\.0.path))
+        looked = looked.filter { present.contains($0.key) }
+        for (file, modified, size) in files {
+            if let seen = looked[file.path], seen.0 == modified, seen.1 == size {
+                guard seen.2 else { continue }
+                if let last, last.path == file.path, last.modified == modified { return Self.recent(last.chats, now: now) }
+            }
+            // Blobs are rewritten whole, never in place, so a read either gets one or fails.
+            guard let data = fm.contents(atPath: file.path) else { continue }
+            guard Self.mightBeQueryCache(data), let cache = ChromiumValue.decodeIndexedDBBlob(data) as? [String: Any],
+                  cache["clientState"] != nil else {
+                looked[file.path] = (modified, size, false)
+                continue
+            }
+            looked[file.path] = (modified, size, true)
+            let chats = Self.parse(cache)
+            last = (file.path, modified, chats)
+            return Self.recent(chats, now: now)
+        }
+        return []
+    }
+
+    private static func recent(_ chats: [DesktopChat], now: Date) -> [DesktopChat] {
+        chats.filter { !$0.isArchived && ($0.needsInput || now.timeIntervalSince($0.lastActivityAt) < window) }
+    }
+
+    /// The query cache starts with its timestamp and "buster"; Snappy leaves that much readable.
+    static func mightBeQueryCache(_ data: Data) -> Bool {
+        data.prefix(256).range(of: Data("buster".utf8)) != nil
+    }
+
+    private static func children(_ url: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                                                        options: [.skipsHiddenFiles])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+    }
+
+    /// The chats in a decoded query cache (react-query's dehydrated client state).
+    public static func parse(_ cache: [String: Any]) -> [DesktopChat] {
+        let queries = (cache["clientState"] as? [String: Any])?["queries"] as? [Any] ?? []
+        var chats: [String: DesktopChat] = [:]
+        var transcripts: [String: [[String: Any]]] = [:]
+        for case let query as [String: Any] in queries {
+            let key = query["queryKey"] as? [Any] ?? []
+            let data = (query["state"] as? [String: Any])?["data"]
+            switch key.first as? String {
+            case "chat_conversation_list":
+                let org = (key.dropFirst().first as? [String: Any])?["orgUuid"] as? String
+                let dict = data as? [String: Any]
+                // Infinite lists keep pages; the plain ones (starred) one page.
+                let pages = (dict?["pages"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? dict.map { [$0] } ?? []
+                for page in pages {
+                    for case let row as [String: Any] in page["data"] as? [Any] ?? [] {
+                        guard var chat = chat(row) else { continue }
+                        chat.orgId = org
+                        // The same chat in two lists: keep the fresher row.
+                        if let other = chats[chat.id], other.lastActivityAt > chat.lastActivityAt { continue }
+                        chats[chat.id] = chat
+                    }
+                }
+            case "hub_transcript", "chat_conversation_tree", "chat_conversation":
+                guard let uuid = (key.dropFirst(2).first as? [String: Any])?["uuid"] as? String
+                    ?? key.compactMap({ $0 as? String }).first(where: { $0.count == 36 }),
+                    let messages = (data as? [String: Any])?["messages"] as? [Any] ?? (data as? [String: Any])?["chat_messages"] as? [Any]
+                else { continue }
+                transcripts[uuid] = messages.compactMap { $0 as? [String: Any] }
+            default:
+                continue
+            }
+        }
+        for (uuid, messages) in transcripts {
+            guard var chat = chats[uuid] else { continue }
+            let ordered = messages.sorted { ($0["index"] as? Double ?? 0) < ($1["index"] as? Double ?? 0) }
+            chat.lastPromptAt = ordered.last { $0["sender"] as? String == "human" }.flatMap { DesktopDate.parse($0["created_at"]) }
+            if let reply = ordered.last, reply["sender"] as? String == "assistant" {
+                chat.lastReply = replyText(reply)
+            }
+            chats[uuid] = chat
+        }
+        return chats.values.sorted { $0.lastActivityAt > $1.lastActivityAt }
+    }
+
+    static func chat(_ row: [String: Any]) -> DesktopChat? {
+        guard let uuid = row["uuid"] as? String, !uuid.isEmpty else { return nil }
+        var chat = DesktopChat(id: uuid)
+        chat.title = (row["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        chat.createdAt = DesktopDate.parse(row["created_at"])
+        chat.updatedAt = DesktopDate.parse(row["updated_at"])
+        chat.isLive = row["live_status"] as? String == "running"
+        chat.liveSince = DesktopDate.parse(row["live_status_started_at"])
+        chat.needsInput = row["needs_input"] as? Bool ?? false
+        chat.settledAt = DesktopDate.parse(row["last_settled_at"])
+        chat.readAt = DesktopDate.parse(row["last_read_at"])
+        chat.isArchived = row["is_archived"] as? Bool ?? false
+        return chat
+    }
+
+    /// The first line of the reply's last text block.
+    static func replyText(_ message: [String: Any]) -> String? {
+        let blocks = message["content"] as? [Any] ?? []
+        for case let block as [String: Any] in blocks.reversed() where block["type"] as? String == "text" {
+            let line = (block["text"] as? String ?? "").split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+            if let line { return String(line.prefix(200)) }
+        }
+        return nil
+    }
+}

@@ -12,8 +12,10 @@ public final class JobsStore {
     public private(set) var tasks: [ScheduledTask] = []
     /// Cowork sessions and scheduled runs.
     public private(set) var desktop: [DesktopSession] = []
+    /// Regular chats in Claude Desktop, freshest first.
+    public private(set) var chats: [DesktopChat] = []
 
-    /// When the person last looked at each item ("job:<id>", "cowork:<id>", "run:<id>"), like
+    /// When the person last looked at each item ("job:<id>", "cowork:<id>", "run:<id>", "chat:<id>"), like
     /// AgentSession.seenAt: a job that finished after that is unread.
     public private(set) var seenAt: [String: Date] = [:]
     /// Jobs seen running or blocked; one that finishes without ever being seen busy finished
@@ -27,6 +29,7 @@ public final class JobsStore {
     @ObservationIgnored private var lastSaved: Data?
 
     @ObservationIgnored private let reader: DesktopActivityReader
+    @ObservationIgnored private let chatReader: DesktopChatReader
     @ObservationIgnored private let crons: ClaudeCodeCronReader
     @ObservationIgnored private let jobsRoot: URL
     @ObservationIgnored private let transcriptsRoot: URL
@@ -40,25 +43,28 @@ public final class JobsStore {
     public static let coworkWindow: TimeInterval = 24 * 3600
 
     public init(jobsRoot: URL = BackgroundJobs.root, desktopBase: URL = DesktopActivityReader.base,
-                cronConfig: URL = ClaudeCodeCronReader.config, transcriptsRoot: URL = TranscriptScanner.root) {
+                cronConfig: URL = ClaudeCodeCronReader.config, transcriptsRoot: URL = TranscriptScanner.root,
+                chatsRoot: URL = DesktopChatReader.blobRoot) {
         self.jobsRoot = jobsRoot
         self.transcriptsRoot = transcriptsRoot
         reader = DesktopActivityReader(base: desktopBase)
+        chatReader = DesktopChatReader(root: chatsRoot)
         crons = ClaudeCodeCronReader(config: cronConfig)
     }
 
     /// Re-reads the sources that are switched on, at most every 5 seconds: background agent
-    /// jobs, the scheduled tasks of each source, and Cowork's own sessions.
-    public func refresh(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, now: Date = .now) {
+    /// jobs, the scheduled tasks of each source, Cowork's own sessions and Claude Desktop's chats.
+    public func refresh(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, chats: Bool = false, now: Date = .now) {
         guard !running, now.timeIntervalSince(checkedAt) > 5 else { return }
         checkedAt = now
         running = true
-        let reader = reader, crons = crons, root = jobsRoot
+        let reader = reader, chatReader = chatReader, crons = crons, root = jobsRoot
         Task.detached(priority: .utility) {
             let jobs = backgroundJobs ? BackgroundJobs.read(root: root) : []
             let desktop = scheduled.subtracting([.cli])
             var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
             if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
+            if chats { snapshot.chats = chatReader.read() }
             await MainActor.run {
                 self.running = false
                 self.load(jobs: jobs, snapshot: snapshot)
@@ -72,6 +78,7 @@ public final class JobsStore {
         let tasks = snapshot.tasks.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         if tasks != self.tasks { self.tasks = tasks }
         if snapshot.sessions != desktop { desktop = snapshot.sessions }
+        if snapshot.chats != chats { chats = snapshot.chats }
         var seen = seenAt
         let items = items(at: now)
         seenActive.formIntersection(items.map(\.key))
@@ -279,6 +286,36 @@ public final class JobsStore {
 
     public func needsYou(at now: Date = .now) -> Bool {
         jobs.contains(where: \.needsYou) || desktop.contains { $0.status(at: now) == .needsYou }
+            || chats.contains { $0.status(at: now) == .needsYou }
+    }
+
+    // MARK: Chats
+
+    /// A finished reply stays unread in the island this long at most.
+    public static let chatUnreadWindow: TimeInterval = 12 * 3600
+
+    /// A reply finished that the person hasn't read, in Claude or by opening it from the island.
+    public func isUnread(_ chat: DesktopChat, at now: Date = .now) -> Bool {
+        guard chat.status(at: now) == .finished, chat.unreadInClaude, let settled = chat.settledAt,
+              now.timeIntervalSince(settled) < Self.chatUnreadWindow else { return false }
+        return seenAt["chat:" + chat.id].map { $0 < settled } ?? true
+    }
+
+    /// Chats waiting for you first, then those generating, then unread replies, then the rest,
+    /// most recently active first within each.
+    public func chatList(at now: Date = .now) -> [DesktopChat] {
+        chats.sorted { a, b in
+            let ra = chatRank(a, at: now), rb = chatRank(b, at: now)
+            return ra != rb ? ra < rb : a.lastActivityAt > b.lastActivityAt
+        }
+    }
+
+    public func chatRank(_ chat: DesktopChat, at now: Date) -> Int {
+        switch chat.status(at: now) {
+        case .needsYou: 0
+        case .running: 1
+        case .finished: isUnread(chat, at: now) ? 2 : 3
+        }
     }
 
     static func rank(_ status: DesktopSession.Status) -> Int {

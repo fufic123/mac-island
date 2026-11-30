@@ -391,6 +391,43 @@ func runJobChecks() {
     check(!cowork.contains { $0.title == "Archived task" }, "archived Cowork sessions are left out")
     check(store.needsYou(at: now), "the store knows something needs you")
 
+    // Claude Desktop chats: read from its query cache, a Snappy-compressed V8 blob in IndexedDB.
+    check(ChromiumValue.snappyDecompress([5, 0x04, 0x61, 0x62, 0x0A, 0x01, 0x00]) == Array("abbbb".utf8),
+          "Snappy copies overlapping their own output")
+    check(ChromiumValue.snappyDecompress([9, 0x00, 0x61, 0x0A, 0x05, 0x00]) == nil, "Snappy pointing before the start is rejected")
+    check(ChromiumValue.decodeIndexedDBBlob(Data([0xFF, 0x11, 0x02, 0x40, 0x00])) == nil, "a truncated blob reads as nothing")
+    let chats = DesktopChatReader(root: fixtures.appendingPathComponent("desktop-chats")).read(now: now)
+    func chat(_ title: String) -> DesktopChat? { chats.first { $0.title == title } }
+    check(chats.count == 6 && chat("Old") == nil && chat("Archived") == nil,
+          "chats are read from the newest query cache; old and archived ones are left out")
+    check(chat("Greeting")?.status(at: now) == .finished && chat("Greeting")?.unreadInClaude == false
+          && chat("Greeting")?.lastReply == "Йоу! Чем займёмся?", "a settled, read chat is finished, with its reply")
+    check(chat("Trip plan")?.status(at: now) == .running, "a chat Claude is replying in is running")
+    check(chat("Quiz")?.status(at: now) == .needsYou, "a chat waiting on the person needs them")
+    check(chat("Pending")?.status(at: now) == .running && chat("Pending")?.status(at: now.addingTimeInterval(11 * 60)) == .finished,
+          "a sent prompt with nothing settled since is running, until it's long lost")
+    check(chat("Stale flag")?.status(at: now) == .finished, "a running flag left over from hours ago isn't believed")
+    let essay = chat("Привет, эссе")
+    check(essay?.unreadInClaude == true && essay?.lastReply == "Here is the essay." && essay?.orgId == "org-1",
+          "an unread reply keeps its first line; the fresher copy of a chat in two lists wins")
+    check(essay?.openURL?.absoluteString == "claude://claude.ai/chat/00000004-0000-4000-8000-000000000004",
+          "a chat opens at its own page in Claude Desktop")
+    check(DesktopChat(id: "../etc").openURL == nil, "only a uuid makes a chat link")
+    let chatStore = JobsStore()
+    chatStore.load(jobs: [], snapshot: DesktopSnapshot(chats: chats), now: now)
+    check(chatStore.chatList(at: now).map(\.title).prefix(4) == ["Quiz", "Pending", "Trip plan", "Привет, эссе"],
+          "chats waiting for you come first, then replying, then unread")
+    check(chatStore.needsYou(at: now), "a chat waiting for you lights the store")
+    if let essay {
+        check(chatStore.isUnread(essay, at: now) && !chatStore.isUnread(essay, at: now.addingTimeInterval(13 * 3600)),
+              "an unread reply stays unread for half a day at most")
+        chatStore.markSeen("chat:" + essay.id, now: now)
+        check(!chatStore.isUnread(essay, at: now), "opening a chat from the island reads it")
+        var again = essay
+        again.settledAt = now.addingTimeInterval(60)
+        check(chatStore.isUnread(again, at: now.addingTimeInterval(61)), "a later reply is unread again")
+    }
+
     // Jobs are recurring scheduled tasks only: a one-off task and a background agent job aren't.
     check(store.recurringTasks.map(\.id).sorted() == ["backup-check", "inbox-triage", "nightly-changelog"],
           "a one-off task isn't a job")
