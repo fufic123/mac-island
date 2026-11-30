@@ -74,8 +74,10 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
 
 public enum BackgroundJobs {
     public static let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/jobs")
-    /// Older jobs are history, unless one still waits for the user.
+    /// Older jobs are history, unless one still waits for the user…
     public static let window: TimeInterval = 24 * 3600
+    /// …and even then only for a week: a job blocked longer has been abandoned.
+    public static let blockedWindow: TimeInterval = 7 * 24 * 3600
 
     /// Every job worth showing, newest first.
     public static func read(root: URL = root, now: Date = .now) -> [BackgroundJob] {
@@ -91,7 +93,7 @@ public enum BackgroundJobs {
                 job.lastText = last.text
             }
             let at = job.updatedAt ?? job.createdAt ?? .distantPast
-            guard job.needsYou || now.timeIntervalSince(at) < window else { continue }
+            guard now.timeIntervalSince(at) < (job.needsYou ? blockedWindow : window) else { continue }
             jobs.append(job)
         }
         return jobs.sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }

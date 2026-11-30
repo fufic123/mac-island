@@ -333,6 +333,7 @@ func runJobChecks() {
     check(blocked?.belongs(to: "05c56469-6824-401c-955e-37c6efb2f6a9") == true && blocked?.title == "Submission refactor",
           "a job is matched to the session it came from")
     check(!jobs.contains { $0.id == "old00001" }, "a finished job older than a day is left out")
+    check(!jobs.contains { $0.id == "stale001" }, "a job blocked for more than a week is left out")
     let working = jobs.first { $0.id == "w0rk0001" }
     check(working?.state == .working && working?.tasks == 2 && working?.queued == 1 && working?.prs.count == 1,
           "a working job's progress is read and non-PR children are ignored")
