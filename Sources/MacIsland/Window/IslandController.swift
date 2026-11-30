@@ -232,12 +232,19 @@ final class IslandController {
         let slop = model.isExpanded ? 0 : hoverSlop
         let top = geometry.screenFrame.maxY + hoverSlop
         let bottom = geometry.screenFrame.maxY - size.height - slop
+        let insets = model.compactHitInsets
         return NSRect(
-            x: geometry.screenFrame.midX - size.width / 2 - slop,
+            x: geometry.screenFrame.midX - size.width / 2 - slop + insets.leading,
             y: bottom,
-            width: size.width + slop * 2,
+            width: size.width + slop * 2 - insets.leading - insets.trailing,
             height: top - bottom
         )
+    }
+
+    /// The cursor is over the collapsed island's unread dot, or the slop beyond it.
+    private func isOverUnreadDot(_ mouse: NSPoint) -> Bool {
+        guard let geometry, model.mode == .compact, model.unreadCount > 0 else { return false }
+        return mouse.x > geometry.screenFrame.midX + model.compactBaseWidth / 2
     }
 
     /// The window is sized for the largest island; outside the island it's shown at, clicks
@@ -246,10 +253,11 @@ final class IslandController {
     private func updateClickThrough(_ mouse: NSPoint) {
         guard let panel, let geometry else { return }
         let size = model.currentSize
+        let insets = model.compactHitInsets
         let island = NSRect(
-            x: geometry.screenFrame.midX - size.width / 2,
+            x: geometry.screenFrame.midX - size.width / 2 + insets.leading,
             y: geometry.screenFrame.maxY - size.height,
-            width: size.width,
+            width: size.width - insets.leading - insets.trailing,
             height: size.height + hoverSlop
         )
         let ignore = !island.contains(mouse)
@@ -283,11 +291,14 @@ final class IslandController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.expandWork = nil
-                    // Still there after the dwell?
-                    guard let rect = self.hoverRect(), rect.contains(NSEvent.mouseLocation) else { return }
+                    // Still there after the dwell, and not already opened by a click on a dot?
+                    let mouse = NSEvent.mouseLocation
+                    guard !self.model.isExpanded, let rect = self.hoverRect(), rect.contains(mouse) else { return }
                     self.peekWork?.cancel()
-                    // Hovering a "Done" peek opens that session's last message and reply.
-                    self.model.selectedSessionId = self.model.peek?.sessionId
+                    // Hovering a "Done" peek opens that session's last message and reply, and so does
+                    // the unread dot for the oldest unread one: a click on it would land after the dwell.
+                    let unread = self.isOverUnreadDot(mouse) ? self.model.oldestUnreadSessionId : nil
+                    self.model.selectedSessionId = unread ?? self.model.peek?.sessionId
                     self.model.peek = nil
                     self.model.isExpanded = true
                 }

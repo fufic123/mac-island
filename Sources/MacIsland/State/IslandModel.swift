@@ -191,11 +191,65 @@ final class IslandModel {
     /// The collapsed island shows beside the notch when there are sessions, or a lost connection.
     var showsBar: Bool { hasSessions || onboarding == .disconnected }
 
-    /// With nothing to show the island hides inside the notch.
+    /// With nothing to show the island hides inside the notch. Collapsed, it always has room for
+    /// both outer status dots, so the badges never shift and a dot grows in place; hit-testing
+    /// leaves out a slot whose dot is hidden (see `compactHitInsets`).
     var compactSize: CGSize {
         showsBar
-            ? CGSize(width: max(Self.compactWidth, notchWidth + 88), height: notchHeight + Self.notchRimWidth)
+            ? CGSize(width: compactBaseWidth + compactDotRoom * 2, height: notchHeight + Self.notchRimWidth)
             : CGSize(width: notchWidth, height: notchHeight)
+    }
+
+    /// The collapsed island without its outer dots: the glyph and count badges sit at its edges.
+    var compactBaseWidth: CGFloat { max(Self.compactWidth, notchWidth + 88) }
+
+    /// Diameter of the collapsed island's round badges and dots.
+    var compactBadgeDiameter: CGFloat { min(24, notchHeight + Self.notchRimWidth - 8) }
+
+    /// Gap between a badge and the status dot beyond it.
+    static let compactDotGap: CGFloat = 6
+
+    /// Width one outer status dot adds on its side.
+    var compactDotRoom: CGFloat { compactBadgeDiameter + Self.compactDotGap }
+
+    /// Left outer dot of the collapsed island: amber while anything waits for the user, otherwise
+    /// emerald while anything runs; nil hides it.
+    var liveDot: Gem? {
+        guard showsBar else { return nil }
+        if store.needsAttention { return .amber }
+        if store.isAnyWorking { return .emerald }
+        return nil
+    }
+
+    /// Finished replies the user hasn't read; the right outer dot shows how many.
+    var unreadCount: Int {
+        showsBar ? store.sessions.values.reduce(0) { $0 + ($1.isUnseen ? 1 : 0) } : 0
+    }
+
+    /// The unread reply that has waited longest.
+    var oldestUnreadSessionId: String? {
+        store.sessions.values.filter(\.isUnseen)
+            .min { ($0.finishedAt ?? .distantPast, $0.id) < ($1.finishedAt ?? .distantPast, $1.id) }?.id
+    }
+
+    /// Collapsed, the part of each outer dot slot to leave out of hover and clicks while its dot
+    /// is hidden, so empty menu bar beside the island keeps working.
+    var compactHitInsets: (leading: CGFloat, trailing: CGFloat) {
+        guard mode == .compact, showsBar else { return (0, 0) }
+        return (liveDot == nil ? compactDotRoom : 0, unreadCount == 0 ? compactDotRoom : 0)
+    }
+
+    /// Opens the island on the list, as hovering does.
+    func open() {
+        peek = nil
+        isExpanded = true
+    }
+
+    /// Opens the island on the oldest unread reply.
+    func openOldestUnread() {
+        peek = nil
+        selectedSessionId = oldestUnreadSessionId
+        isExpanded = true
     }
 
     var peekSize: CGSize {

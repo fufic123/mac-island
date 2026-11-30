@@ -1,17 +1,19 @@
 import SwiftUI
 import IslandCore
 
-/// Answers one question: "am I needed right now". Glyph on the left, session count on the right.
+/// Answers one question: "am I needed right now". Glyph on the left, session count on the right,
+/// and beyond them two status dots: what needs you or runs (left) and unread replies (right).
 struct CompactContent: View {
     let model: IslandModel
 
     var body: some View {
         let gem = model.stateGem
         let height = model.compactSize.height
-        let diameter = min(24, height - 8)
+        let diameter = model.compactBadgeDiameter
         // Same gap to the side as to the bottom, so the circles sit evenly in the corners.
         let margin = (height - diameter) / 2
-        HStack {
+        HStack(spacing: IslandModel.compactDotGap) {
+            liveDot(diameter: diameter)
             Bubble(gem: gem, diameter: diameter) { glyph(for: gem) }
                 .overlay(alignment: .topTrailing) {
                     let agents = model.store.sessions.values.reduce(0) { $0 + $1.runningSubagents }
@@ -33,9 +35,59 @@ struct CompactContent: View {
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(gem == .obsidian ? Crystal.secondary : Crystal.text)
             }
+            unreadDot(diameter: diameter)
         }
         .padding(.horizontal, margin)
         .frame(height: height)
+    }
+
+    /// Popping in and out of its slot; the slot itself is always laid out, so nothing else moves.
+    private static let dotTransition = AnyTransition.scale(scale: 0.3).combined(with: .opacity)
+
+    /// Amber while anything waits for you, emerald while anything runs. Clicking opens the island.
+    private func liveDot(diameter: CGFloat) -> some View {
+        let live = model.liveDot
+        return ZStack {
+            if let live {
+                Bubble(gem: live, diameter: diameter) {
+                    Circle()
+                        .fill(live.color)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: live.color.opacity(0.6), radius: 3)
+                }
+                .contentShape(Circle())
+                .onTapGesture { model.open() }
+                .accessibilityElement()
+                .accessibilityLabel(live == .amber ? "Needs you" : "Working")
+                .accessibilityAddTraits(.isButton)
+                .transition(Self.dotTransition)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .animation(Crystal.expand, value: live)
+    }
+
+    /// How many finished replies you haven't read. Clicking opens the oldest of them.
+    private func unreadDot(diameter: CGFloat) -> some View {
+        let unread = model.unreadCount
+        return ZStack {
+            if unread > 0 {
+                Bubble(gem: .amethyst, diameter: diameter) {
+                    Text(unread > 99 ? "99+" : "\(unread)")
+                        .font(.system(size: unread > 9 ? 10 : 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Crystal.amethystText)
+                        .contentTransition(.numericText())
+                }
+                .contentShape(Circle())
+                .onTapGesture { model.openOldestUnread() }
+                .accessibilityElement()
+                .accessibilityLabel(unread == 1 ? "1 unread reply" : "\(unread) unread replies")
+                .accessibilityAddTraits(.isButton)
+                .transition(Self.dotTransition)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .animation(Crystal.expand, value: unread)
     }
 
     @ViewBuilder
