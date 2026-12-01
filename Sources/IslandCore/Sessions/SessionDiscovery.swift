@@ -169,13 +169,16 @@ public struct ClaudeProcess: Sendable, Equatable {
     public var sessionId: String?
     /// The background job (`claude --bg`) it runs, from the same record.
     public var jobId: String?
+    /// The process that started it; another Claude's when it runs that Claude's agent.
+    public var parentPid: Int32?
 
-    public init(pid: Int32, cwd: String, tty: String?, sessionId: String? = nil, jobId: String? = nil) {
+    public init(pid: Int32, cwd: String, tty: String?, sessionId: String? = nil, jobId: String? = nil, parentPid: Int32? = nil) {
         self.pid = pid
         self.cwd = cwd
         self.tty = tty
         self.sessionId = sessionId
         self.jobId = jobId
+        self.parentPid = parentPid
     }
 }
 
@@ -214,7 +217,9 @@ public enum ClaudeProcesses {
             let record = records[pid].flatMap { r in
                 r.startedAt.map { started > $0.addingTimeInterval(SessionLiveness.clockSlack) } == true ? nil : r
             }
-            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty, sessionId: record?.sessionId, jobId: record?.jobId))
+            let parent = info.kp_eproc.e_ppid
+            result.append(ClaudeProcess(pid: pid, cwd: cwd, tty: tty, sessionId: record?.sessionId, jobId: record?.jobId,
+                                        parentPid: parent > 1 ? parent : nil))
         }
         return result
     }

@@ -58,6 +58,8 @@ public final class SessionStore {
     @ObservationIgnored public var launchedAt = Date.now
     /// Claude Code's record of a process, to tell a background job's session on its first event.
     @ObservationIgnored public var processRecord: @Sendable (Int32) -> ClaudeProcessRecord? = { ClaudeSessionRegistry.record(pid: $0) }
+    /// The conversation whose agent a process runs, if it's one (see ProcessProbe.launcher).
+    @ObservationIgnored public var launcher: @Sendable (Int32) -> String? = { ProcessProbe.system.launcher(of: $0) }
 
     public init() {}
 
@@ -66,11 +68,12 @@ public final class SessionStore {
     /// longer than this aren't listed (until something happens in them again); nil lists them all.
     public var desktopIdleLimit: TimeInterval? = 24 * 3600
 
-    /// Sessions listed as sessions. Background jobs (`claude --bg`) are listed with the jobs.
+    /// Sessions listed as sessions. Background jobs (`claude --bg`) are listed with the jobs, and
+    /// a background subagent's own process session under the session that launched it.
     public var listed: [AgentSession] { listed(at: .now) }
 
     public func listed(at now: Date) -> [AgentSession] {
-        sessions.values.filter { !$0.isBackgroundJob && !isLongIdleDesktop($0, at: now) }
+        sessions.values.filter { !$0.isBackgroundJob && $0.launchedBy == nil && !isLongIdleDesktop($0, at: now) }
     }
 
     /// A Desktop chat left alone past `desktopIdleLimit`: quiet, and no event since.
@@ -152,6 +155,8 @@ public final class SessionStore {
             if s.jobId == nil, s.pid != pid, let record = processRecord(pid), record.sessionId == p.sessionId {
                 s.jobId = record.jobId
             }
+            // A background subagent runs as a process of its own, started by its session's.
+            if s.pid != pid, let launcher = launcher(pid), launcher != p.sessionId { s.launchedBy = launcher }
             s.pid = pid
         }
         if let path = p.transcriptPath, p.agentId == nil { s.transcriptPath = path }
@@ -279,8 +284,8 @@ public final class SessionStore {
             s.lastTurnDuration = s.turnStartedAt.map { now.timeIntervalSince($0) }
             s.turnStartedAt = nil
             if let message = p.lastAssistantMessage, !message.isEmpty { s.lastMessage = message }
-            // A background job's finish shows on its job, not as a session's.
-            if wasWorking, !s.isBackgroundJob {
+            // A background job's finish shows on its job, a background subagent's on its session.
+            if wasWorking, !s.isBackgroundJob, s.launchedBy == nil {
                 onSignal?(.done(sessionId: s.id, project: s.projectName, duration: s.lastTurnDuration,
                                 summary: ToolDescriber.summary(s.lastMessage)))
             }
@@ -529,6 +534,11 @@ public final class SessionStore {
             if s.pid == nil, let record = bySession[id] { sessions[id]?.pid = record.pid }
             if let pid = sessions[id]?.pid, let record = records[pid], record.sessionId == id, record.jobId != s.jobId {
                 sessions[id]?.jobId = record.jobId
+            }
+            // A background subagent's own process, run by its session's process.
+            if s.launchedBy == nil, let pid = sessions[id]?.pid, let launcher = probe.launcher(of: pid, records: records),
+               launcher != id {
+                sessions[id]?.launchedBy = launcher
             }
         }
         var newestByPid: [Int32: AgentSession] = [:]
@@ -796,7 +806,7 @@ public final class SessionStore {
                 if s.discovered {
                     let wasWorking = s.status == .working
                     Self.fold(state, into: &s, now: now)
-                    if wasWorking, s.status == .done {
+                    if wasWorking, s.status == .done, s.launchedBy == nil {
                         onSignal?(.done(sessionId: s.id, project: s.projectName, duration: s.lastTurnDuration,
                                         summary: ToolDescriber.summary(s.lastMessage)))
                     }
@@ -855,6 +865,11 @@ public final class SessionStore {
                 s.tty = free[0].tty
             }
             s.jobId = owner?.jobId
+            // Run by another conversation's process: that conversation's background subagent.
+            if let parent = (owner ?? (free.count == 1 ? free[0] : nil))?.parentPid,
+               let launcher = processes.first(where: { $0.pid == parent })?.sessionId, launcher != state.sessionId {
+                s.launchedBy = launcher
+            }
             Self.fold(state, into: &s, now: now)
             // Finished long before the island started: nothing new to read. A turn that ended
             // while it was running (or restarting) is unread, like one the hooks reported.

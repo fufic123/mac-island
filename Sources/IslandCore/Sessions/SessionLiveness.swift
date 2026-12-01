@@ -66,10 +66,13 @@ public struct ProcessFacts: Sendable, Equatable {
     public var alive: Bool
     /// When the process started.
     public var startedAt: Date?
+    /// The process that started it.
+    public var parentPid: Int32?
 
-    public init(alive: Bool, startedAt: Date? = nil) {
+    public init(alive: Bool, startedAt: Date? = nil, parentPid: Int32? = nil) {
         self.alive = alive
         self.startedAt = startedAt
+        self.parentPid = parentPid
     }
 
     public static let gone = ProcessFacts(alive: false)
@@ -88,7 +91,8 @@ public struct ProcessFacts: Sendable, Equatable {
         guard info.kp_proc.p_stat != SZOMB else { return .gone }
         let start = info.kp_proc.p_un.__p_starttime
         let started = Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
-        return ProcessFacts(alive: true, startedAt: start.tv_sec > 0 ? started : nil)
+        let parent = info.kp_eproc.e_ppid
+        return ProcessFacts(alive: true, startedAt: start.tv_sec > 0 ? started : nil, parentPid: parent > 1 ? parent : nil)
     }
 }
 
@@ -117,6 +121,18 @@ public struct ProcessProbe: Sendable {
             result[record.pid] = record
         }
         return result
+    }
+
+    /// The conversation that launched the process as its agent: Claude Code runs a background
+    /// subagent as a `claude -p` process of its own, with its own session, started by the process
+    /// of the conversation that launched it. A terminal's Claude is started by a shell (or Claude
+    /// Code's own launcher, which keeps no record), Claude Desktop's by the app, so only an agent
+    /// has a parent process with a conversation of its own.
+    public func launcher(of pid: Int32, records: [Int32: ClaudeProcessRecord]? = nil) -> String? {
+        guard let parent = facts(pid).parentPid else { return nil }
+        let own = (records ?? liveRecords())
+        guard let launcher = own[parent]?.sessionId, launcher != own[pid]?.sessionId else { return nil }
+        return launcher
     }
 }
 

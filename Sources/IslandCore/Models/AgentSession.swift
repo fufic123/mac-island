@@ -89,6 +89,10 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     public var jobId: String?
     /// A background job is listed with the jobs, not as a session.
     public var isBackgroundJob: Bool { jobId != nil }
+    /// The conversation this one is an agent of. Claude Code runs a background subagent as a
+    /// `claude -p` process with a session of its own; it's listed as the launching session's
+    /// subagent (from that session's subagent files), never as a session itself.
+    public var launchedBy: String?
     public var status: SessionStatus = .idle
     /// Human-readable current action, e.g. "Editing App.swift".
     public var activity: String?
