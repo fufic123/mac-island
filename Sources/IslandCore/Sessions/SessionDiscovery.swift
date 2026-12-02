@@ -41,29 +41,30 @@ public enum TranscriptScanner {
     /// Transcripts of main conversations written within `window`. Subagent transcripts (in
     /// "<session>/subagents/") are skipped.
     public static func recent(within window: TimeInterval, now: Date = .now, root: URL = root) -> [TranscriptState] {
+        TranscriptIndex(root: root).recent(within: window, now: now)
+    }
+
+    /// Main transcripts (`<root>/<project>/<uuid>.jsonl`) modified within `window`, by path.
+    static func listRecent(within window: TimeInterval, now: Date, root: URL) -> [String: FileStamp] {
         let fm = FileManager.default
-        guard let projects = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
-                                                         options: [.skipsHiddenFiles]) else { return [] }
-        var result: [TranscriptState] = []
-        for project in projects {
+        guard let projects = try? fm.contentsOfDirectory(atPath: root.path) else { return [:] }
+        var result: [String: FileStamp] = [:]
+        for project in projects where !project.hasPrefix(".") {
             // A folder's date changes when a file is added, not when one is appended to, so every
             // project folder is listed; it's only names and dates.
-            guard let files = try? fm.contentsOfDirectory(at: project, includingPropertiesForKeys: [.contentModificationDateKey],
-                                                          options: [.skipsHiddenFiles]) else { continue }
-            for file in files where file.pathExtension == "jsonl" {
-                guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                      now.timeIntervalSince(modified) < window else { continue }
-                let id = file.deletingPathExtension().lastPathComponent
-                guard UUID(uuidString: id) != nil else { continue }
-                // Claude Code appends bookkeeping lines (session owner, title, mode) to old
-                // transcripts, so the file's date isn't activity: the last message's is.
-                if let state = read(path: file.path, sessionId: id, modified: modified, now: now),
-                   let at = state.lastAt, now.timeIntervalSince(at) < window {
-                    result.append(state)
-                }
+            let folder = root.path + "/" + project
+            guard let files = try? fm.contentsOfDirectory(atPath: folder) else { continue }
+            for file in files where isMainTranscript(name: file) {
+                let path = folder + "/" + file
+                guard let stamp = FileStamp.of(path), now.timeIntervalSince(stamp.modified) < window else { continue }
+                result[path] = stamp
             }
         }
         return result
+    }
+
+    static func isMainTranscript(name: String) -> Bool {
+        name.hasSuffix(".jsonl") && !name.hasPrefix(".") && UUID(uuidString: String(name.dropLast(".jsonl".count))) != nil
     }
 
     /// Claude's final message in one session's transcript, looked up by session id across the
@@ -91,6 +92,19 @@ public enum TranscriptScanner {
 
     /// Reads the end of one transcript.
     public static func read(path: String, sessionId: String, modified: Date, now: Date = .now) -> TranscriptState? {
+        readRaw(path: path, sessionId: sessionId, modified: modified).map { aged($0, now: now) }
+    }
+
+    /// A working turn that has gone quiet for too long counts as idle.
+    static func aged(_ state: TranscriptState, now: Date) -> TranscriptState {
+        var state = state
+        if state.phase == .working, now.timeIntervalSince(state.lastAt ?? .distantPast) > workingQuietLimit { state.phase = .idle }
+        return state
+    }
+
+    /// What the end of a transcript says, before ageing it against the clock (so it can be kept
+    /// until the file changes).
+    static func readRaw(path: String, sessionId: String, modified: Date) -> TranscriptState? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd(), size > 0 else { return nil }
@@ -142,7 +156,6 @@ public enum TranscriptScanner {
             }
             if phaseKnown, state.lastPromptAt != nil, state.cwd != nil { break }
         }
-        if state.phase == .working, now.timeIntervalSince(state.lastAt ?? .distantPast) > workingQuietLimit { state.phase = .idle }
         return state
     }
 
@@ -156,6 +169,58 @@ public enum TranscriptScanner {
         if let text = content as? String { return [text] }
         guard let parts = content as? [[String: Any]] else { return [] }
         return parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+    }
+}
+
+/// Keeps the recent transcripts and what their ends said, so a scan re-reads only the files that
+/// changed since the last one. With the paths file events reported, it doesn't even list the
+/// project folders: a full listing is needed only at first and on the slow safety-net pass.
+public final class TranscriptIndex: @unchecked Sendable {
+    private let root: URL
+    private let lock = NSLock()
+    private var recentFiles: [String: FileStamp]?
+    private let states = StampCache<TranscriptState?>()
+
+    public init(root: URL = TranscriptScanner.root) {
+        self.root = root
+    }
+
+    /// Transcript tails parsed so far, for checks.
+    public var parses: Int { states.computed }
+
+    /// `changed`: files written since the last call, when known; nil lists every project folder.
+    public func recent(within window: TimeInterval, now: Date = .now, changed: Set<String>? = nil) -> [TranscriptState] {
+        lock.lock()
+        defer { lock.unlock() }
+        var files: [String: FileStamp]
+        if let changed, let known = recentFiles {
+            files = known
+            let prefix = root.path + "/"
+            for path in changed where path.hasPrefix(prefix) {
+                // Only <root>/<project>/<uuid>.jsonl: one slash past the root.
+                let rest = path.dropFirst(prefix.count)
+                guard rest.split(separator: "/").count == 2,
+                      TranscriptScanner.isMainTranscript(name: (path as NSString).lastPathComponent) else { continue }
+                files[path] = FileStamp.of(path)
+            }
+            files = files.filter { now.timeIntervalSince($0.value.modified) < window }
+        } else {
+            files = TranscriptScanner.listRecent(within: window, now: now, root: root)
+        }
+        recentFiles = files
+        states.keep(only: Set(files.keys))
+        var result: [TranscriptState] = []
+        for (path, stamp) in files.sorted(by: { $0.key < $1.key }) {
+            let id = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            // Claude Code appends bookkeeping lines (session owner, title, mode) to old
+            // transcripts, so the file's date isn't activity: the last message's is.
+            guard let raw = states.value(for: path, stamp: stamp, compute: {
+                TranscriptScanner.readRaw(path: path, sessionId: id, modified: $0.modified)
+            }) ?? nil else { continue }
+            let state = TranscriptScanner.aged(raw, now: now)
+            if let at = state.lastAt, now.timeIntervalSince(at) < window { result.append(state) }
+        }
+        return result
     }
 }
 
@@ -195,6 +260,8 @@ public enum ClaudeProcesses {
         let n = size / MemoryLayout<kinfo_proc>.stride
         let records = Dictionary(ClaudeSessionRegistry.all().map { ($0.pid, $0) }) { a, _ in a }
         var result: [ClaudeProcess] = []
+        var seenKeys: Set<ProcessKey> = []
+        defer { binaryCache.keep(only: seenKeys) }
         for i in 0..<n {
             var info = procs[i]
             let name = withUnsafeBytes(of: &info.kp_proc.p_comm) { raw in
@@ -203,7 +270,11 @@ public enum ClaudeProcesses {
             let pid = info.kp_proc.p_pid
             // The native install runs a binary named after its version
             // (~/.local/share/claude/versions/2.1.3), so p_comm alone misses it.
-            guard name == "claude" || isClaudeBinary(pid) else { continue }
+            // A process's path never changes, so it's looked up once per process (pid and start time).
+            let startKey = info.kp_proc.p_un.__p_starttime
+            let key = ProcessKey(pid: pid, sec: startKey.tv_sec, usec: Int(startKey.tv_usec))
+            seenKeys.insert(key)
+            guard name == "claude" || binaryCache.isClaude(key, { isClaudeBinary(pid) }) else { continue }
             guard let cwd = workingDirectory(of: pid) else { continue }
             let dev = info.kp_eproc.e_tdev
             var tty: String?
@@ -223,6 +294,38 @@ public enum ClaudeProcesses {
         }
         return result
     }
+
+    struct ProcessKey: Hashable {
+        let pid: Int32
+        let sec: Int
+        let usec: Int
+    }
+
+    /// Whether each process seen runs Claude's binary; one proc_pidpath per process, not per scan.
+    final class BinaryCache: @unchecked Sendable {
+        private var known: [ProcessKey: Bool] = [:]
+        private let lock = NSLock()
+
+        func isClaude(_ key: ProcessKey, _ lookup: () -> Bool) -> Bool {
+            lock.lock()
+            if let hit = known[key] { lock.unlock(); return hit }
+            lock.unlock()
+            let value = lookup()
+            lock.lock()
+            known[key] = value
+            lock.unlock()
+            return value
+        }
+
+        func keep(only keys: Set<ProcessKey>) {
+            lock.lock()
+            // Processes that exited.
+            if known.count > keys.count + 64 { known = known.filter { keys.contains($0.key) } }
+            lock.unlock()
+        }
+    }
+
+    static let binaryCache = BinaryCache()
 
     private static func isClaudeBinary(_ pid: Int32) -> Bool {
         var buffer = [CChar](repeating: 0, count: 4096)

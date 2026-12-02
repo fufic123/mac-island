@@ -5,6 +5,7 @@ import Foundation
 public final class DailyCost: @unchecked Sendable {
     private struct FileState {
         var offset: UInt64 = 0
+        var inode: UInt64 = 0
         var cost: Double = 0
         var seen: Set<String> = []
     }
@@ -18,46 +19,65 @@ public final class DailyCost: @unchecked Sendable {
         self.root = root
     }
 
-    public func total(now: Date = .now) -> Double {
+    /// Today's transcripts as of the last full walk, plus those changed since.
+    private var known: Set<String>?
+
+    /// `changed`: the files written since the last call, when known (from file events); only
+    /// those are read, the rest keep their sums. nil walks every project folder.
+    public func total(now: Date = .now, changed: Set<String>? = nil) -> Double {
         lock.lock()
         defer { lock.unlock() }
         let start = Calendar.current.startOfDay(for: now)
         if day != start {
             day = start
             files = [:]
+            known = nil
         }
-        var total = 0.0
-        for path in transcripts(modifiedSince: start) {
+        let toRead: [String]
+        if let changed, var known {
+            let fresh = changed.filter { $0.hasSuffix(".jsonl") && $0.hasPrefix(root.path + "/") }
+            known.formUnion(fresh)
+            self.known = known
+            toRead = fresh.filter { files[$0] != nil || known.contains($0) }
+        } else {
+            let all = transcripts(modifiedSince: start)
+            known = Set(all)
+            toRead = all
+        }
+        for path in toRead {
             var state = files[path] ?? FileState()
-            if let read = TranscriptCost.readAppended(path, from: state.offset) {
+            while let read = TranscriptCost.readAppended(path, from: state.offset, inode: state.inode) {
                 if read.rewritten { state = FileState() }
                 state.offset = read.offset
+                state.inode = read.inode
                 for entry in TranscriptCost.entries(in: read.data)
                 where date(entry.timestamp).map({ $0 >= start }) ?? false && state.seen.insert(entry.key).inserted {
                     state.cost += entry.cost
                 }
-                files[path] = state
+                if read.data.isEmpty { break }
             }
-            total += state.cost
+            files[path] = state
         }
-        return total
+        return (known ?? []).reduce(0) { $0 + (files[$1]?.cost ?? 0) }
     }
 
     /// `<project>/<session>.jsonl` and `<project>/<session>/subagents/*.jsonl` touched today.
     private func transcripts(modifiedSince start: Date) -> [String] {
+        // Paths built from `root` as given (not as the folder listing spells them), so they match
+        // the changed paths passed to `total`.
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        func recent(_ dir: URL) -> [URL] {
-            ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []).filter { url in
-                url.pathExtension == "jsonl"
-                    && ((try? url.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) >= start
+        func recent(_ dir: String) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).compactMap { name in
+                guard name.hasSuffix(".jsonl") else { return nil }
+                let path = dir + "/" + name
+                return (FileStamp.of(path)?.modified ?? .distantPast) >= start ? path : nil
             }
         }
         var result: [String] = []
-        for project in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
-            for session in recent(project) {
-                result.append(session.path)
-                result += recent(session.deletingPathExtension().appendingPathComponent("subagents")).map(\.path)
+        for project in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
+            for session in recent(root.path + "/" + project) {
+                result.append(session)
+                result += recent(String(session.dropLast(".jsonl".count)) + "/subagents")
             }
         }
         return result

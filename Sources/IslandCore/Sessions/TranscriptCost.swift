@@ -6,6 +6,9 @@ import Foundation
 public final class TranscriptCost: @unchecked Sendable {
     private struct FileState {
         var offset: UInt64 = 0
+        var inode: UInt64 = 0
+        /// How the file looked when last read: unchanged, it isn't opened again.
+        var stamp: FileStamp?
         var cost: Double = 0
         var seen: Set<String> = []
     }
@@ -36,31 +39,51 @@ public final class TranscriptCost: @unchecked Sendable {
 
     private func update(_ path: String) -> Double {
         var state = files[path] ?? FileState()
-        guard let read = Self.readAppended(path, from: state.offset) else { return state.cost }
-        if read.rewritten { state = FileState() }
-        state.offset = read.offset
-        for entry in Self.entries(in: read.data) where state.seen.insert(entry.key).inserted {
-            state.cost += entry.cost
+        let stamp = FileStamp.of(path)
+        if let stamp, stamp == state.stamp { return state.cost }
+        while let read = Self.readAppended(path, from: state.offset, inode: state.inode) {
+            if read.rewritten { state = FileState() }
+            state.offset = read.offset
+            state.inode = read.inode
+            for entry in Self.entries(in: read.data) where state.seen.insert(entry.key).inserted {
+                state.cost += entry.cost
+            }
+            if read.data.isEmpty { break }
         }
+        // A partly written last line is read again next time, so the stamp is kept only once the
+        // file ends on a whole line.
+        if let stamp, stamp.size == state.offset, stamp.inode == state.inode || state.inode == 0 { state.stamp = stamp }
         files[path] = state
         return state.cost
     }
 
     /// Whole lines appended to `path` since `offset` (a partially written last line waits for
-    /// the next call), and the offset after them. `rewritten` when the file shrank: start over.
-    static func readAppended(_ path: String, from offset: UInt64) -> (data: Data, offset: UInt64, rewritten: Bool)? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return nil }
-        let rewritten = size < offset
+    /// the next call), and the offset after them. `rewritten` when the file shrank or was
+    /// replaced by another one (a different inode, as a rotation or an atomic rewrite leaves):
+    /// start over from its first byte. `inode` 0 means not known yet.
+    static func readAppended(_ path: String, from offset: UInt64, inode: UInt64 = 0, limit: Int = 4 << 20)
+        -> (data: Data, offset: UInt64, inode: UInt64, rewritten: Bool)? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { return nil }
+        let size = UInt64(st.st_size), current = UInt64(st.st_ino)
+        let rewritten = size < offset || (inode != 0 && current != inode && offset > 0)
         let start = rewritten ? 0 : offset
-        guard size > start else { return rewritten ? (Data(), 0, true) : nil }
+        guard size > start else { return rewritten ? (Data(), 0, current, true) : nil }
         try? handle.seek(toOffset: start)
-        guard let data = try? handle.readToEnd(),
-              let lastNewline = data.lastIndex(of: UInt8(ascii: "\n"))
-        else { return nil }
+        // At most `limit` bytes at a time, so a long transcript read for the first time doesn't
+        // sit in memory whole; callers read again until nothing is left. A single line longer
+        // than that is read whole.
+        var data = (try? handle.read(upToCount: limit)) ?? Data()
+        if data.lastIndex(of: UInt8(ascii: "\n")) == nil, start + UInt64(data.count) < size {
+            data += (try? handle.readToEnd()) ?? Data()
+        }
+        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n"))
+        else { return rewritten ? (Data(), 0, current, true) : nil }
         let complete = data[data.startIndex...lastNewline]
-        return (Data(complete), start + UInt64(complete.count), rewritten)
+        return (Data(complete), start + UInt64(complete.count), current, rewritten)
     }
 
     struct Entry {

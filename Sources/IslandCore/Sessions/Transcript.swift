@@ -64,26 +64,28 @@ public enum Transcript {
 
     /// Every Task-launched subagent of a session, from "<session>/subagents/agent-<id>.meta.json".
     public static func subagents(sessionTranscript: String) -> [SubagentInfo] {
-        guard sessionTranscript.hasSuffix(".jsonl") else { return [] }
-        let dir = String(sessionTranscript.dropLast(".jsonl".count)) + "/subagents/"
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        return names.compactMap { name -> SubagentInfo? in
-            guard name.hasPrefix("agent-"), name.hasSuffix(".meta.json") else { return nil }
-            let id = String(name.dropFirst("agent-".count).dropLast(".meta.json".count))
-            guard let meta = subagentMeta(sessionTranscript: sessionTranscript, agentId: id) else { return nil }
-            let log = dir + "agent-\(id).jsonl"
-            let modified = (try? FileManager.default.attributesOfItem(atPath: log))?[.modificationDate] as? Date ?? .distantPast
-            let started = (try? FileManager.default.attributesOfItem(atPath: dir + name))?[.creationDate] as? Date ?? modified
-            // Claude Code marks a subagent that handed its result back with "finished" in its metadata.
-            let metaFinished = FileManager.default.contents(atPath: dir + name)
-                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["finished"] as? Bool == true
-            let ending = ending(log)
-            var info = SubagentInfo(id: id, description: meta.description, type: meta.type, started: started,
-                                    modified: modified, finished: metaFinished || ending == .finished)
-            info.interrupted = !info.finished && ending == .interrupted
-            info.parentId = meta.parentId
-            return info
-        }
+        SubagentScanner().subagents(sessionTranscript: sessionTranscript)
+    }
+
+    /// One subagent from its metadata file and transcript.
+    static func subagent(id: String, dir: String, metaStamp: FileStamp, logStamp: FileStamp?) -> SubagentInfo? {
+        let metaPath = dir + "agent-\(id).meta.json"
+        guard let data = FileManager.default.contents(atPath: metaPath),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let description = obj["description"] as? String, !description.isEmpty
+        else { return nil }
+        let log = dir + "agent-\(id).jsonl"
+        let modified = logStamp?.modified ?? .distantPast
+        let started = (try? FileManager.default.attributesOfItem(atPath: metaPath))?[.creationDate] as? Date ?? modified
+        // Claude Code marks a subagent that handed its result back with "finished" in its metadata.
+        let metaFinished = obj["finished"] as? Bool == true
+        let ending = logStamp == nil ? .open : ending(log)
+        var info = SubagentInfo(id: id, description: description, type: obj["agentType"] as? String, started: started,
+                                modified: modified, finished: metaFinished || ending == .finished)
+        info.interrupted = !info.finished && ending == .interrupted
+        // A subagent launched by another subagent names it; the main conversation's have none.
+        info.parentId = (obj["parentAgentId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return info
     }
 
     enum Ending: Equatable { case open, finished, interrupted }
@@ -94,8 +96,22 @@ public enum Transcript {
         guard let handle = FileHandle(forReadingAtPath: path) else { return .open }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd(), size > 0 else { return .open }
-        try? handle.seek(toOffset: size > 262_144 ? size - 262_144 : 0)
-        guard let data = try? handle.readToEnd() else { return .open }
+        // The last 32 KB nearly always hold the last message; only when they don't is the last
+        // 256 KB read, as before.
+        for window: UInt64 in [32_768, 262_144] {
+            let whole = size <= window
+            try? handle.seek(toOffset: whole ? 0 : size - window)
+            guard var data = try? handle.readToEnd() else { return .open }
+            // A cut first line isn't JSON; drop it.
+            if !whole, let newline = data.firstIndex(of: UInt8(ascii: "\n")) { data = data[(newline + 1)...] }
+            if let ending = ending(in: Data(data)) { return ending }
+            if whole { break }
+        }
+        return .open
+    }
+
+    /// How the lines in `data` end the transcript; nil when nothing in them decides it.
+    private static func ending(in data: Data) -> Ending? {
         var handbackIds: Set<String> = []
         for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -119,6 +135,61 @@ public enum Transcript {
             // A tool result: finished only if it answers the handback call just before it.
             handbackIds.formUnion(results)
         }
-        return .open
+        return nil
+    }
+}
+
+/// Reads sessions' subagents, keeping what it read from each subagent until its metadata or
+/// transcript changes (inode, size, modification time): a finished subagent's 256 KB tail is
+/// parsed once, not on every scan.
+public final class SubagentScanner: @unchecked Sendable {
+    private struct Entry {
+        let meta: FileStamp
+        let log: FileStamp?
+        let info: Transcript.SubagentInfo?
+    }
+
+    private var entries: [String: Entry] = [:]
+    private let lock = NSLock()
+    /// Subagent files parsed so far, for checks.
+    public private(set) var parses = 0
+
+    public init() {}
+
+    public func subagents(sessionTranscript: String) -> [Transcript.SubagentInfo] {
+        guard sessionTranscript.hasSuffix(".jsonl") else { return [] }
+        let dir = String(sessionTranscript.dropLast(".jsonl".count)) + "/subagents/"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        var seen: Set<String> = []
+        let result = names.compactMap { name -> Transcript.SubagentInfo? in
+            guard name.hasPrefix("agent-"), name.hasSuffix(".meta.json") else { return nil }
+            let id = String(name.dropFirst("agent-".count).dropLast(".meta.json".count))
+            let metaPath = dir + name
+            seen.insert(metaPath)
+            guard let meta = FileStamp.of(metaPath) else { return nil }
+            let log = FileStamp.of(dir + "agent-\(id).jsonl")
+            lock.lock()
+            let cached = entries[metaPath]
+            lock.unlock()
+            if let cached, cached.meta == meta, cached.log == log { return cached.info }
+            let info = Transcript.subagent(id: id, dir: dir, metaStamp: meta, logStamp: log)
+            lock.lock()
+            entries[metaPath] = Entry(meta: meta, log: log, info: info)
+            parses += 1
+            lock.unlock()
+            return info
+        }
+        lock.lock()
+        entries = entries.filter { !$0.key.hasPrefix(dir) || seen.contains($0.key) }
+        lock.unlock()
+        return result
+    }
+
+    /// Forgets the subagents of sessions no longer scanned.
+    public func keep(sessionTranscripts: Set<String>) {
+        let dirs = sessionTranscripts.map { String($0.dropLast(".jsonl".count)) + "/subagents/" }
+        lock.lock()
+        entries = entries.filter { entry in dirs.contains { entry.key.hasPrefix($0) } }
+        lock.unlock()
     }
 }
