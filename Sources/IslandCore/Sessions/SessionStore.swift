@@ -46,7 +46,12 @@ public final class SessionStore {
     /// Sessions that ended or whose process died, so transcript discovery doesn't bring them back.
     @ObservationIgnored private var ended: [String: Date] = [:]
     @ObservationIgnored private var discoveryRunning = false
+    @ObservationIgnored private var discoveryAgain: Set<String>?? = .none
     @ObservationIgnored private var discoveryCheckedAt: Date = .distantPast
+    @ObservationIgnored private let transcriptIndex = TranscriptIndex()
+    /// Results read in the background are folded in through this, so they wait while the island
+    /// animates (see MainGate).
+    @ObservationIgnored public var gate = MainGate()
 
     /// Finished/idle sessions without a known pid are dropped after this long.
     nonisolated public static let staleAfter: TimeInterval = 30 * 60
@@ -350,6 +355,13 @@ public final class SessionStore {
     /// How long Claude Code's process record may say "idle" mid-turn before the turn counts as
     /// stopped: a turn that ends normally sends its Stop well within this.
     nonisolated static let idleRecordGrace: TimeInterval = 4
+    /// When to look again after a process record changed while a turn was under way.
+    nonisolated public static let interruptRecheckDelay: TimeInterval = idleRecordGrace + 0.5
+
+    /// A session's process has exited (one kill(pid, 0) each, no file reads): time to prune.
+    public func hasDeadProcess() -> Bool {
+        sessions.values.contains { s in s.pid.map { kill($0, 0) != 0 && errno == ESRCH } ?? false }
+    }
 
     /// Esc in the terminal sends no hook event (no Stop either). Claude writes "[Request interrupted
     /// by user]" into the transcript when it cut off text or a tool call, which is read when the
@@ -362,7 +374,7 @@ public final class SessionStore {
     /// The same, reading the transcripts and process records off the main thread: a working
     /// session's transcript changes every few seconds, and each read parses its last 256 KB.
     public func checkInterruptsInBackground(now: Date = .now) {
-        guard !interruptCheckRunning else { return }
+        guard !interruptCheckRunning else { interruptAgain = true; return }
         let probes = interruptProbes()
         guard !probes.isEmpty else { return }
         interruptCheckRunning = true
@@ -370,13 +382,20 @@ public final class SessionStore {
         Task.detached(priority: .utility) {
             let verdicts = Self.judgeInterrupts(probes, processRecord: record, now: now)
             await MainActor.run {
-                self.interruptCheckRunning = false
-                self.applyInterrupts(verdicts, now: now)
+                self.gate.run {
+                    self.interruptCheckRunning = false
+                    self.applyInterrupts(verdicts, now: now)
+                    if self.interruptAgain {
+                        self.interruptAgain = false
+                        self.checkInterruptsInBackground()
+                    }
+                }
             }
         }
     }
 
     @ObservationIgnored private var interruptCheckRunning = false
+    @ObservationIgnored private var interruptAgain = false
 
     /// What `judgeInterrupts` needs of a session, copied so it can be read on another thread.
     struct InterruptProbe: Sendable {
@@ -666,28 +685,49 @@ public final class SessionStore {
         sessions[sessionId]?.seenAt = now
     }
 
-    /// Recomputes each session's cost from its transcripts off the main thread.
-    public func refreshCosts() {
-        guard !costRefreshRunning else { return }
-        let targets = sessions.compactMap { id, s in s.transcriptPath.map { (id, $0) } }
-        // The daily total walks every project folder, so less often.
-        let daily: DailyCost? = Date.now.timeIntervalSince(dailyCostCheckedAt) > 10 ? dailyCost : nil
-        if daily != nil { dailyCostCheckedAt = .now }
+    /// Recomputes each session's cost from its transcripts off the main thread. Only appended
+    /// lines are read. `changed`: the transcript files written since the last call, when known;
+    /// the day's total then reads only those instead of walking every project folder.
+    public func refreshCosts(changed: Set<String>? = nil) {
+        guard !costRefreshRunning else {
+            costAgain = costAgain.map { a in changed.flatMap { c in a.map { $0.union(c) } } } ?? changed
+            return
+        }
+        // With the changed files known, only sessions with a changed transcript (or subagent
+        // transcript) are looked at; the others' costs stand.
+        let targets = sessions.compactMap { id, s in s.transcriptPath.map { (id, $0) } }.filter { _, path in
+            guard let changed else { return true }
+            let stem = String(path.dropLast(".jsonl".count)) + "/"
+            return changed.contains(path) || changed.contains { $0.hasPrefix(stem) }
+        }
+        // A full walk of every project folder at most every 10 seconds.
+        let full = changed == nil
+        let daily: DailyCost? = !full || Date.now.timeIntervalSince(dailyCostCheckedAt) > 10 ? dailyCost : nil
+        if full, daily != nil { dailyCostCheckedAt = .now }
         guard !targets.isEmpty || daily != nil else { return }
         costRefreshRunning = true
         let meter = costMeter
         Task.detached(priority: .utility) {
             let costs = targets.map { ($0.0, meter.cost(transcriptPath: $0.1)) }
-            let today = daily?.total()
+            let today = daily?.total(changed: changed)
             await MainActor.run {
-                self.costRefreshRunning = false
-                if let today, today != self.todayCost { self.todayCost = today }
-                for (id, cost) in costs where self.sessions[id] != nil && self.sessions[id]?.cost != cost {
-                    self.sessions[id]?.cost = cost
+                self.gate.run {
+                    self.costRefreshRunning = false
+                    if let today, today != self.todayCost { self.todayCost = today }
+                    for (id, cost) in costs where self.sessions[id] != nil && self.sessions[id]?.cost != cost {
+                        self.sessions[id]?.cost = cost
+                    }
+                    if let again = self.costAgain {
+                        self.costAgain = nil
+                        self.refreshCosts(changed: again)
+                    }
                 }
             }
         }
     }
+
+    /// Asked for while a refresh ran: .some(nil) means everything.
+    @ObservationIgnored private var costAgain: Set<String>?? = .none
 
     private static let worktreeMarker = "/.claude/worktrees/agent-"
 
@@ -796,8 +836,10 @@ public final class SessionStore {
 
     /// The same, with every file read (subagent metadata and transcripts, Claude Desktop's
     /// titles) off the main thread; the results are folded in on it after.
+    /// Called on file changes, so not throttled; files that didn't change aren't re-read (see
+    /// SubagentScanner).
     public func discoverSubagentsInBackground(now: Date = .now) {
-        guard !subagentScanRunning, now.timeIntervalSince(subagentsCheckedAt) > 5 else { return }
+        guard !subagentScanRunning else { subagentAgain = true; return }
         subagentsCheckedAt = now
         subagentScanRunning = true
         let input = subagentScanInput()
@@ -806,18 +848,33 @@ public final class SessionStore {
             let names = titles.lookup(input.desktop)
             let found = scanner(input.transcripts)
             await MainActor.run {
-                self.subagentScanRunning = false
-                self.applySubagents(titles: names, found: found, now: now)
+                self.gate.run {
+                    self.subagentScanRunning = false
+                    self.applySubagents(titles: names, found: found, now: .now)
+                    if self.subagentAgain {
+                        self.subagentAgain = false
+                        self.discoverSubagentsInBackground()
+                    }
+                }
             }
         }
     }
 
     /// Reads each session's subagents from its transcript path (session id → path). Swappable
     /// so a check can see which thread it runs on.
-    @ObservationIgnored public var subagentScanner: @Sendable ([String: String]) -> [String: [Transcript.SubagentInfo]] = {
-        $0.mapValues { Transcript.subagents(sessionTranscript: $0) }
+    @ObservationIgnored public var subagentScanner: @Sendable ([String: String]) -> [String: [Transcript.SubagentInfo]]
+        = SessionStore.cachedSubagentScanner(SubagentScanner())
+
+    /// A scanner that re-reads only the subagent files that changed since its last scan.
+    public nonisolated static func cachedSubagentScanner(_ reader: SubagentScanner)
+        -> @Sendable ([String: String]) -> [String: [Transcript.SubagentInfo]] {
+        { paths in
+            reader.keep(sessionTranscripts: Set(paths.values))
+            return paths.mapValues { reader.subagents(sessionTranscript: $0) }
+        }
     }
     @ObservationIgnored private var subagentScanRunning = false
+    @ObservationIgnored private var subagentAgain = false
 
     private func subagentScanInput() -> (desktop: [String], transcripts: [String: String]) {
         (sessions.values.filter { $0.termProgram == "claude-desktop" }.map(\.id),
@@ -888,19 +945,41 @@ public final class SessionStore {
 
     /// Finds sessions the hooks missed from Claude Code's transcripts and running `claude`
     /// processes, and corrects sessions whose hook events were lost. Runs off the main thread.
-    public func discoverSessions(now: Date = .now) {
-        guard !discoveryRunning, now.timeIntervalSince(discoveryCheckedAt) > 5 else { return }
+    /// `changed`: the files written since the last scan, when known; only those are re-read
+    /// (and the project folders aren't listed). Called on file changes, so not throttled.
+    /// `processesChanged`: Claude's processes may have started or exited (their records
+    /// changed); otherwise the last process list is reused, sparing a walk of every process.
+    public func discoverSessions(now: Date = .now, changed: Set<String>? = nil, processesChanged: Bool = true) {
+        guard !discoveryRunning else {
+            discoveryAgain = discoveryAgain.map { a in changed.flatMap { c in a.map { $0.union(c) } } } ?? changed
+            processesAgain = processesAgain || processesChanged
+            return
+        }
         discoveryCheckedAt = now
         discoveryRunning = true
+        let index = transcriptIndex
+        let known = processesChanged ? nil : lastProcesses
         Task.detached(priority: .utility) {
-            let states = TranscriptScanner.recent(within: Self.discoveryWindow)
-            let processes = ClaudeProcesses.list()
+            let states = index.recent(within: Self.discoveryWindow, changed: changed)
+            let processes = known ?? ClaudeProcesses.list()
             await MainActor.run {
-                self.discoveryRunning = false
-                self.applyDiscovery(states, processes: processes)
+                self.gate.run {
+                    self.discoveryRunning = false
+                    self.lastProcesses = processes
+                    self.applyDiscovery(states, processes: processes)
+                    if let again = self.discoveryAgain {
+                        self.discoveryAgain = nil
+                        let processes = self.processesAgain
+                        self.processesAgain = false
+                        self.discoverSessions(changed: again, processesChanged: processes)
+                    }
+                }
             }
         }
     }
+
+    @ObservationIgnored private var lastProcesses: [ClaudeProcess]?
+    @ObservationIgnored private var processesAgain = false
 
     /// The same scan on the calling thread, for the list dump.
     public func discoverSessionsNow(now: Date = .now) {

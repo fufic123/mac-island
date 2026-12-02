@@ -95,6 +95,9 @@ final class IslandModel {
     var isExpanded = false {
         // The idle list closes with the island; the next opening starts on Code.
         didSet {
+            if isExpanded != oldValue {
+                noteTransition(isExpanded ? Self.expandDuration : Self.collapseDuration)
+            }
             if !isExpanded {
                 showsIdle = false
                 expandedLists = []
@@ -142,7 +145,24 @@ final class IslandModel {
     }
     /// Set by the controller: open a background job where it runs.
     @ObservationIgnored var openJob: ((BackgroundJob) -> Void)?
-    var peek: Peek?
+    var peek: Peek? {
+        didSet { if peek?.id != oldValue?.id { noteTransition(Self.expandDuration) } }
+    }
+    /// When the island's last open, close or peek animation settles. Background results wait
+    /// until then (see MainGate), so its frames go to the animation alone.
+    @ObservationIgnored var transitionEndsAt: Date = .distantPast
+    /// Called when an open, close or peek animation starts, with how long it runs.
+    @ObservationIgnored var onTransition: ((TimeInterval) -> Void)?
+    /// How long Crystal.expand (a spring) and Crystal.collapse take to settle.
+    static let expandDuration: TimeInterval = 0.55
+    static let collapseDuration: TimeInterval = 0.3
+
+    var isTransitioning: Bool { TransitionClock.isAnimating(until: transitionEndsAt, now: .now) }
+
+    private func noteTransition(_ duration: TimeInterval) {
+        transitionEndsAt = max(transitionEndsAt, Date.now.addingTimeInterval(duration))
+        onTransition?(duration)
+    }
     var notchWidth: CGFloat = NotchGeometry.fallbackSize.width
     var notchHeight: CGFloat = NotchGeometry.fallbackSize.height
     /// Session rows in the island view's coordinate space, for hover highlighting. Not observed:

@@ -9,13 +9,22 @@ private let jobsLog = Logger(subsystem: "com.fufic123.macisland", category: "job
 /// Owns the panel, keeps it pinned over the notch, expands it on hover and peeks on events.
 @MainActor
 final class IslandController {
-    private let store: SessionStore
+    let store: SessionStore
     let model: IslandModel
     /// Made-up sessions and jobs instead of real ones (`--demo`); nil normally.
     private let demo: DemoMode?
     private var demoTimers: [Timer] = []
-    private var pruneTimer: Timer?
-    private var interruptTimer: Timer?
+    /// File reading (see IslandController+Refresh).
+    var scheduler = RefreshScheduler()
+    var watcher: FileWatcher?
+    var watchRoots: [WatchedSource: [String]] = [:]
+    var watchedPaths: Set<String> = []
+    var refreshTimer: Timer?
+    var clockTimer: Timer?
+    var interruptRecheck: DispatchWorkItem?
+    var saveWork: DispatchWorkItem?
+    var lastJobPrefs: String?
+    let frameMonitor = FrameMonitor()
     /// The next update check (see IslandController+Update).
     var updateTimer: Timer?
     /// Set after an action closed the island under the cursor; cleared when the cursor leaves.
@@ -36,7 +45,7 @@ final class IslandController {
     /// stops counting half a second after its last event.
     var isSwiping: Bool { model.isPageDragging && Date.now.timeIntervalSince(swipeMovedAt) < 0.5 }
     private var panel: IslandPanel?
-    private var hosting: NSView?
+    private(set) var hosting: NSView?
     private var geometry: NotchGeometry?
     private var monitors: [Any] = []
     private var expandWork: DispatchWorkItem?
@@ -177,54 +186,14 @@ final class IslandController {
         model.jobs.restoreReportedCrons(from: Self.reportedCronsFile)
         let jobs = model.jobs
         let server = HookServer { envelope, reply in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 store.apply(envelope, reply: reply)
                 if let report = envelope.scheduledTasks { jobs.report(report) }
+                self?.scheduleSave()
+                self?.afterStateChange()
             }
         }
-        let model = model
-        pruneTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
-            MainActor.assumeIsolated { [weak self] in
-                store.prune()
-                model.clock = .now
-                self?.checkHooks()
-            }
-        }
-        interruptTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
-            MainActor.assumeIsolated { [weak self] in
-                // Mid-swipe the frames go to the pages following the fingers; the next tick is
-                // 1.5 s away and catches up.
-                guard self?.isSwiping != true else { return }
-                // Everything that reads files does it off the main thread and folds the result in
-                // after: a blocking read here stalled the island for a tenth of a second.
-                store.checkInterruptsInBackground()
-                store.releaseDeadReplyWaiters()
-                store.refreshCosts()
-                store.discoverSubagentsInBackground()
-                if Preferences.shared.discoverSessions { store.discoverSessions() }
-                let prefs = Preferences.shared
-                let desktopLimit = prefs.desktopIdleLimit.interval
-                if store.desktopIdleLimit != desktopLimit { store.desktopIdleLimit = desktopLimit }
-                model.jobs.refresh(backgroundJobs: prefs.trackJobs, scheduled: prefs.scheduledSources, cowork: prefs.trackCowork,
-                                   chats: prefs.trackChats)
-                store.save(to: Self.sessionsFile)
-                model.jobs.save(to: Self.jobsSeenFile)
-                // Debug builds: a fault for anything listed twice on a page.
-                IslandLists.checkUnique(sessions: store, jobs: model.jobs)
-                Task.detached(priority: .utility) {
-                    let limits = UsageLimits.load()
-                    await MainActor.run { if limits != model.limits { model.limits = limits } }
-                }
-                self?.noticeFirstSession()
-                // The island can grow or shrink under a cursor that isn't moving.
-                self?.updateHover()
-                // A "Done" peek is moot once its session is busy again.
-                if case let .done(sessionId, _, _, _)? = model.peek?.kind,
-                   let status = store.sessions[sessionId]?.status, status == .working || status.needsAttention {
-                    model.peek = nil
-                }
-            }
-        }
+        startRefreshing()
         do {
             try server.start()
             hookServer = server
@@ -531,7 +500,7 @@ final class IslandController {
         }
     }
 
-    private func updateHover() {
+    func updateHover() {
         guard let rect = hoverRect() else { return }
         let mouse = NSEvent.mouseLocation
         if model.selectedSessionId != lastSelectedSessionId {

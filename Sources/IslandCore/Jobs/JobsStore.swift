@@ -62,6 +62,8 @@ public final class JobsStore {
     @ObservationIgnored private var fetchingResponses: Set<String> = []
     @ObservationIgnored private var running = false
     @ObservationIgnored private var checkedAt: Date = .distantPast
+    /// A hook reported crons: the jobs should be read again soon.
+    @ObservationIgnored public var onSourcesChanged: (() -> Void)?
 
     /// Cowork sessions older than this (and not waiting for the person) are left out.
     public static let coworkWindow: TimeInterval = 24 * 3600
@@ -84,13 +86,24 @@ public final class JobsStore {
 
     /// A project's crons as the hook read them (see `ReportedCrons`); a change shows at the next refresh.
     public func report(_ scheduledTasks: ScheduledTasksReport) {
-        if crons.reported.apply(scheduledTasks) { checkedAt = .distantPast }
+        if crons.reported.apply(scheduledTasks) { checkedAt = .distantPast; onSourcesChanged?() }
     }
 
-    /// Re-reads the sources that are switched on, at most every 5 seconds: background agent
-    /// jobs, the scheduled tasks of each source, Cowork's own sessions and Claude Desktop's chats.
+    /// Results read in the background are folded in through this, so they wait while the island
+    /// animates (see MainGate).
+    @ObservationIgnored public var gate = MainGate()
+    @ObservationIgnored private var again: (() -> Void)?
+
+    /// Re-reads the sources that are switched on: background agent jobs, the scheduled tasks of
+    /// each source, Cowork's own sessions and Claude Desktop's chats. Called when their files
+    /// change (and on the slow safety-net pass); unchanged files aren't parsed again.
     public func refresh(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, chats: Bool = false, now: Date = .now) {
-        guard !running, now.timeIntervalSince(checkedAt) > 5 else { return }
+        guard !running else {
+            again = { [weak self] in
+                self?.refresh(backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
+            }
+            return
+        }
         checkedAt = now
         running = true
         let reader = reader, chatReader = chatReader, crons = crons, root = jobsRoot, base = desktopBase
@@ -98,9 +111,15 @@ public final class JobsStore {
             let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: root, desktopBase: base,
                                  backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
             await MainActor.run {
-                self.running = false
-                self.note(blocked: read.blocked)
-                self.load(jobs: read.jobs, snapshot: read.snapshot)
+                self.gate.run {
+                    self.running = false
+                    self.note(blocked: read.blocked)
+                    self.load(jobs: read.jobs, snapshot: read.snapshot)
+                    if let again = self.again {
+                        self.again = nil
+                        again()
+                    }
+                }
             }
         }
     }
