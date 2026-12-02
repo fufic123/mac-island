@@ -52,7 +52,7 @@ public struct SubagentTree: Sendable {
 
 /// One row the island lists, as composed from the stores: where it shows and what it is.
 public struct IslandRow: Sendable, Equatable {
-    /// The page: All, Code, Cowork or Jobs.
+    /// The page: Code, Desktop or Jobs.
     public let page: String
     /// The section or group on the page: "Running", "No parent", "Unread", "Upcoming", …
     public let group: String
@@ -104,26 +104,22 @@ public enum IslandLists {
         var rows: [IslandRow] = []
         let listed = ListOrder.sessions(store.listed(at: now))
         let listedIds = Set(listed.map(\.id))
-        for page in ["All", "Code"] {
-            for s in listed {
-                rows.append(IslandRow(page: page, group: s.displayGroup.title, kind: "session", id: s.id, identities: identities(of: s)))
-                guard page == "All" else { continue }
-                // As the row shows them: running subagents, then the session's jobs.
-                for (agent, depth) in SubagentTree(s.subagents.filter { $0.state == .running }).flattened {
-                    rows.append(IslandRow(page: page, group: s.displayGroup.title, kind: "subagent", id: agent.id,
-                                          identities: ["agent:\(s.id)/\(agent.id)"], depth: depth + 1))
-                }
-                for job in jobs.jobs(of: s.id, listed: listedIds) {
-                    rows.append(IslandRow(page: page, group: s.displayGroup.title, kind: "job", id: job.id, identities: ["job:" + job.id], depth: 1))
-                }
+        for s in listed {
+            rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "session", id: s.id, identities: identities(of: s)))
+            // As the row shows them: running subagents, then the session's jobs.
+            for (agent, depth) in SubagentTree(s.subagents.filter { $0.state == .running }).flattened {
+                rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "subagent", id: agent.id,
+                                      identities: ["agent:\(s.id)/\(agent.id)"], depth: depth + 1))
             }
-            guard page == "All" else { continue }
-            for item in NoParentItem.items(sessions: listed, jobs: jobs, now: now) {
-                rows.append(row(item, page: page))
+            for job in jobs.jobs(of: s.id, listed: listedIds) {
+                rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "job", id: job.id, identities: ["job:" + job.id], depth: 1))
             }
         }
-        for s in jobs.coworkSessions(at: now) {
-            rows.append(IslandRow(page: "Cowork", group: "Cowork", kind: "cowork", id: s.id, identities: identities(of: s)))
+        for item in NoParentItem.items(sessions: listed, jobs: jobs, now: now, on: .code) {
+            rows.append(row(item, page: "Code", group: "No parent"))
+        }
+        for item in NoParentItem.items(sessions: listed, jobs: jobs, now: now, on: .desktop) {
+            rows.append(row(item, page: "Desktop", group: "Desktop"))
         }
         let page = jobs.page(at: now)
         for (group, runs) in [("Action required", page.waiting), ("Unread", page.unread), ("Running now", page.running), ("Recent runs", page.recent)] {
@@ -135,12 +131,12 @@ public enum IslandLists {
         return rows
     }
 
-    static func row(_ item: NoParentItem, page: String) -> IslandRow {
+    static func row(_ item: NoParentItem, page: String, group: String) -> IslandRow {
         switch item {
-        case let .cowork(s): IslandRow(page: page, group: "No parent", kind: "cowork", id: s.id, identities: identities(of: s))
-        case let .chat(c): IslandRow(page: page, group: "No parent", kind: "chat", id: c.id, identities: ["chat:" + c.id])
-        case let .run(s): IslandRow(page: page, group: "No parent", kind: "run", id: s.id, identities: identities(of: s))
-        case let .job(j): IslandRow(page: page, group: "No parent", kind: "job", id: j.id, identities: ["job:" + j.id])
+        case let .cowork(s): IslandRow(page: page, group: group, kind: "cowork", id: s.id, identities: identities(of: s))
+        case let .chat(c): IslandRow(page: page, group: group, kind: "chat", id: c.id, identities: ["chat:" + c.id])
+        case let .run(s): IslandRow(page: page, group: group, kind: "run", id: s.id, identities: identities(of: s))
+        case let .job(j): IslandRow(page: page, group: group, kind: "job", id: j.id, identities: ["job:" + j.id])
         }
     }
 

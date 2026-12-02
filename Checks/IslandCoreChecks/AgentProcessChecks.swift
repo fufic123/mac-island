@@ -47,7 +47,7 @@ func runAgentProcessChecks() {
     event(agent, 25207, ["hook_event_name": "Stop", "last_assistant_message": "E3 written."])
     check(!peeks.contains(agent), "a background subagent's finish doesn't peek as a session's")
     let rows = IslandLists.compose(sessions: store, jobs: JobsStore(), now: now)
-    check(!rows.contains { $0.id == agent } && rows.filter { $0.kind == "session" && $0.page == "All" }.count == 2,
+    check(!rows.contains { $0.id == agent } && rows.filter { $0.kind == "session" && $0.page == "Code" }.count == 2,
           "the lists show the subagent's session nowhere")
 
     // Found from its transcript while its process runs.

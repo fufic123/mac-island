@@ -89,20 +89,23 @@ func runOrderChecks() {
     jobs.load(jobs: [job("j-old", created: -900, active: -1), job("j-new", created: -60, active: -50)],
               snapshot: DesktopSnapshot(sessions: [cowork("cw-old", created: -800, active: -1), cowork("cw-new", created: -100, active: -90)]),
               now: now)
-    let first = NoParentItem.items(sessions: [], jobs: jobs, now: now).map(\.id)
-    check(first == ["job:j-old", "cowork:cw-old", "cowork:cw-new", "job:j-new"],
-          "No parent lists working items in start order (got \(first))")
+    func both() -> [String] {
+        (NoParentItem.items(sessions: [], jobs: jobs, now: now, on: .code) + NoParentItem.items(sessions: [], jobs: jobs, now: now, on: .desktop)).map(\.id)
+    }
+    let first = both()
+    check(first == ["job:j-old", "job:j-new", "cowork:cw-old", "cowork:cw-new"],
+          "Code's No parent and the Desktop page list working items in start order (got \(first))")
     // The newer ones get busy; nothing moves.
     jobs.load(jobs: [job("j-old", created: -900, active: -40), job("j-new", created: -60, active: 0)],
               snapshot: DesktopSnapshot(sessions: [cowork("cw-old", created: -800, active: -30), cowork("cw-new", created: -100, active: 0)]),
               now: now)
-    check(NoParentItem.items(sessions: [], jobs: jobs, now: now).map(\.id) == first, "new activity doesn't move a No parent row")
+    check(both() == first, "new activity doesn't move a No parent or Desktop row")
     check(jobs.coworkSessions(at: now).map(\.id) == ["cw-old", "cw-new"], "Cowork sessions keep their start order as they work")
     // A blocked job still comes first.
     var blocked = job("j-new", created: -60, active: 0)
     blocked.state = .blocked
     jobs.load(jobs: [job("j-old", created: -900, active: -40), blocked], snapshot: DesktopSnapshot(), now: now)
-    check(NoParentItem.items(sessions: [], jobs: jobs, now: now).first?.id == "job:j-new", "a job waiting for you still comes first")
+    check(NoParentItem.items(sessions: [], jobs: jobs, now: now, on: .code).first?.id == "job:j-new", "a job waiting for you still comes first")
 
     // Chats in a rank keep their start order.
     func chat(_ n: Int, created: TimeInterval, updated: TimeInterval) -> DesktopChat {

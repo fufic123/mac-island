@@ -108,7 +108,7 @@ struct ChatRow: View {
     }
 }
 
-/// A run of a scheduled task, in the All page's "No parent" group.
+/// A run of a scheduled task under way, on the Desktop page.
 struct ScheduledRunRow: View {
     let model: IslandModel
     let run: DesktopSession

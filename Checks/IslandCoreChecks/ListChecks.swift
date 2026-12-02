@@ -184,11 +184,11 @@ func runListChecks() {
     do {
         // The invariant itself finds a thing listed twice on a page, not across pages.
         let twice = IslandLists.duplicates([
-            IslandRow(page: "All", group: "Running", kind: "session", id: "a", identities: ["claude:x"]),
-            IslandRow(page: "All", group: "No parent", kind: "run", id: "r", identities: ["desktop:r", "claude:x"]),
+            IslandRow(page: "Code", group: "Running", kind: "session", id: "a", identities: ["claude:x"]),
+            IslandRow(page: "Code", group: "No parent", kind: "run", id: "r", identities: ["desktop:r", "claude:x"]),
             IslandRow(page: "Jobs", group: "Running now", kind: "run", id: "r", identities: ["desktop:r", "claude:x"]),
         ])
-        check(twice.count == 1 && twice.first?.page == "All" && twice.first?.identity == "claude:x",
+        check(twice.count == 1 && twice.first?.page == "Code" && twice.first?.identity == "claude:x",
               "the duplicate check catches one thing shown twice on a page, and only on that page")
 
         let store = SessionStore()
@@ -250,16 +250,20 @@ func runListChecks() {
         let listed = Set(store.listed.map(\.id))
         check(jobs.jobs(of: "desk", listed: listed).map(\.id) == ["bg1"] && jobs.jobs(of: "term", listed: listed).isEmpty,
               "a job naming two listed sessions hangs off the one it came from only")
-        let noParent = NoParentItem.items(sessions: store.listed, jobs: jobs, now: now).map(\.id)
-        check(!noParent.contains("run:local_desk-run") && !noParent.contains("run:local_desk-record"),
-              "a scheduled run the hooks list as a session isn't also under No parent (by its Claude Code id or Desktop record)")
-        check(!noParent.contains("cowork:local_cowork-hooked") && noParent.contains("cowork:local_cowork-alone"),
-              "a Cowork session the hooks list isn't also under No parent")
+        let noParent = NoParentItem.items(sessions: store.listed, jobs: jobs, now: now, on: .code).map(\.id)
+        let desktop = NoParentItem.items(sessions: store.listed, jobs: jobs, now: now, on: .desktop).map(\.id)
+        check(!desktop.contains("run:local_desk-run") && !desktop.contains("run:local_desk-record"),
+              "a scheduled run the hooks list as a session isn't also on Desktop (by its Claude Code id or Desktop record)")
+        check(desktop.contains("cowork:local_cowork-alone") && desktop.contains("chat:0000000a-0000-4000-8000-00000000000a"),
+              "the Desktop page holds Cowork sessions and Claude Desktop chats")
+        check(noParent.allSatisfy { $0.hasPrefix("job:") } && !desktop.contains { $0.hasPrefix("job:") },
+              "Code's No parent holds only background jobs; Cowork and chats are on Desktop")
         check(noParent.contains("job:bg2") && !noParent.contains("job:bg1"), "a job hanging off a session isn't also under No parent")
         let rows = IslandLists.compose(sessions: store, jobs: jobs, now: now)
         let dups = IslandLists.duplicates(rows)
         check(dups.isEmpty, "nothing is listed twice on any page (got \(dups.map { "\($0.page) \($0.identity)" }))")
-        check(rows.contains { $0.page == "Jobs" && $0.id == "local_twin-run" } && rows.filter { $0.page == "All" && $0.kind == "session" }.count == 2,
+        check(rows.contains { $0.page == "Jobs" && $0.id == "local_twin-run" } && rows.filter { $0.page == "Code" && $0.kind == "session" }.count == 2
+                && !rows.contains { $0.page == "All" || $0.page == "Cowork" } && rows.contains { $0.page == "Desktop" && $0.kind == "cowork" },
               "the composed pages hold the sessions and the jobs' runs")
     }
 

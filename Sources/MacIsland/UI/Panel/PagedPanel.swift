@@ -1,7 +1,7 @@
 import SwiftUI
 import IslandCore
 
-/// The open island's list: one page per source (All, Code, Cowork, Jobs), side by side, each
+/// The open island's list: one page per source (Code, Desktop, Jobs), side by side, each
 /// exactly as wide as the panel. Two fingers swipe between them (see IslandController+Swipe);
 /// dots at the bottom show where you are and turn amber where something needs you.
 struct PagedPanel: View {
@@ -27,7 +27,7 @@ struct PagedPanel: View {
             if pages.count == 1 {
                 // Just the one page: the list as it always was, full width.
                 MeasuredScroll {
-                    page(.all)
+                    page(.code)
                         .padding(.horizontal, Self.inset)
                         .padding(.bottom, 14)
                 }
@@ -62,17 +62,17 @@ struct PagedPanel: View {
 
     private func headerTitle(_ page: PanelPage) -> String {
         switch page {
-        case .all: "Claude"
         case .code: "Claude Code"
-        case .cowork, .jobs: page.title
+        case .desktop: "Claude Desktop"
+        case .jobs: page.title
         }
     }
 
     /// "3 active", "4 sessions", "2 jobs": short enough for the ear.
     private func headerCount(_ page: PanelPage) -> String {
         switch page {
-        case .all: return SessionsPanel.headerCount(model: model, now: now)
-        case .code, .cowork:
+        case .code: return SessionsPanel.headerCount(model: model, now: now)
+        case .desktop:
             let n = count(page)
             return n == 1 ? "1 session" : "\(n) sessions"
         case .jobs:
@@ -87,7 +87,7 @@ struct PagedPanel: View {
                 let isCurrent = i == index
                 MeasuredScroll(extra: Self.dotsHeight) {
                     VStack(spacing: 0) {
-                        if p != .all { pageTitle(p) }
+                        pageTitle(p)
                         page(p)
                     }
                     .padding(.horizontal, Self.inset)
@@ -136,8 +136,8 @@ struct PagedPanel: View {
 
     private func count(_ page: PanelPage) -> Int {
         switch page {
-        case .all, .code: model.store.listed.count
-        case .cowork: model.jobs.coworkSessions(at: now).count
+        case .code: model.store.listed.count
+        case .desktop: model.desktopItems(at: now).count
         case .jobs: model.jobs.recurringTasks.count
         }
     }
@@ -145,11 +145,12 @@ struct PagedPanel: View {
     @ViewBuilder
     private func page(_ page: PanelPage) -> some View {
         switch page {
-        case .all, .code:
-            SessionsPanel(model: model, now: now, scope: page, onFocus: onFocus)
-        case .cowork:
+        case .code:
+            SessionsPanel(model: model, now: now, onFocus: onFocus)
+        case .desktop:
+            // Claude Desktop chats, Cowork sessions and scheduled runs under way, each badged.
             VStack(spacing: 0) {
-                ForEach(model.jobs.coworkSessions(at: now)) { CoworkRow(model: model, session: $0, now: now) }
+                ForEach(model.desktopItems(at: now)) { $0.view(model: model, now: now) }
             }
         case .jobs:
             ScheduledPage(model: model, now: now)
@@ -216,7 +217,7 @@ struct PagedPanel: View {
             .accessibilityLabel(p.title + (needsYou ? ", needs you" : "") + (isCurrent ? ", current" : ""))
     }
 
-    /// "‹ Cowork", "Jobs ›": the page beside this one, a click away.
+    /// "‹ Code", "Jobs ›": the page beside this one, a click away.
     private func pageLink(_ title: String, id: String, step: Int) -> some View {
         let hovered = model.hoveredSessionId == id
         return Text(title)

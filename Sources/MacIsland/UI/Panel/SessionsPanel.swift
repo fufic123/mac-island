@@ -5,8 +5,6 @@ import IslandCore
 struct SessionsPanel: View {
     let model: IslandModel
     let now: Date
-    /// All (the tree, with jobs and the "No parent" group) or Code (Code sessions only).
-    var scope: PanelPage = .all
     let onFocus: (AgentSession) -> Void
 
     /// Past this many sessions the list splits into groups.
@@ -18,9 +16,9 @@ struct SessionsPanel: View {
         let quiet = all.filter(\.isQuiet)
         let showsQuiet = mode == .show || (mode == .collapse && model.showsIdle)
         let sessions = showsQuiet ? all : all.filter { !$0.isQuiet }
-        // Other sources share the list: rows say where they come from, and jobs hang off their session.
-        let mixed = scope == .all && model.pages.count > 1
-        let orphans = scope == .all ? NoParentItem.items(model: model, now: now) : []
+        // The Code page: sessions with their subagents and jobs, and jobs whose session isn't
+        // listed under "No parent". Claude Desktop chats and Cowork have their own page.
+        let orphans = NoParentItem.items(model: model, now: now)
         VStack(spacing: 0) {
             if all.isEmpty && orphans.isEmpty {
                 emptyState
@@ -31,11 +29,11 @@ struct SessionsPanel: View {
                     let rows = sessions.filter { $0.displayGroup == group }
                     if !rows.isEmpty {
                         groupTitle(group.title, color: color(for: group))
-                        ForEach(rows) { row($0, height: 52, radius: 14, mixed: mixed).disclosed($0.isQuiet && mode == .collapse) }
+                        ForEach(rows) { row($0, height: 52, radius: 14).disclosed($0.isQuiet && mode == .collapse) }
                     }
                 }
             } else {
-                ForEach(sessions) { row($0, height: 56, radius: 16, mixed: mixed).disclosed($0.isQuiet && mode == .collapse) }
+                ForEach(sessions) { row($0, height: 56, radius: 16).disclosed($0.isQuiet && mode == .collapse) }
                     .padding(.top, 8)
             }
             if !orphans.isEmpty {
@@ -92,7 +90,7 @@ struct SessionsPanel: View {
         let all = model.store.listed
         let quiet = all.filter(\.isQuiet).count
         let mode = model.prefs.idleMode
-        // Chats and background jobs aren't sessions but sit in the list, under "No parent".
+        // Background jobs without a listed session aren't sessions but sit in the list, under "No parent".
         let orphans = NoParentItem.items(model: model, now: now).count
         if model.pages.count > 1 || orphans > 0 {
             // Short, as before the tree: it sits in the ear beside the notch, with little room.
@@ -132,7 +130,7 @@ struct SessionsPanel: View {
         .padding(.top, 4)
     }
 
-    private func row(_ session: AgentSession, height: CGFloat, radius: CGFloat, mixed: Bool) -> some View {
+    private func row(_ session: AgentSession, height: CGFloat, radius: CGFloat) -> some View {
         SessionRow(
             session: session,
             now: now,
@@ -154,8 +152,8 @@ struct SessionsPanel: View {
                 }
             },
             removal: RowRemoval(model: model, id: session.id) { model.store.dismiss(sessionId: session.id) },
-            badge: mixed ? (session.termProgram == "claude-desktop" ? "Desktop" : "CLI") : nil,
-            jobs: scope == .all ? model.jobs.jobs(of: session.id, listed: Set(model.store.listed.map(\.id))) : [],
+            badge: nil,
+            jobs: model.jobs.jobs(of: session.id, listed: Set(model.store.listed.map(\.id))),
             actions: TreeActions(model: model)
         )
     }
@@ -177,11 +175,12 @@ struct SessionsPanel: View {
     }
 }
 
-/// The "No parent" rows; listed and ordered by IslandCore's NoParentItem.
+/// The Code page's "No parent" rows and the Desktop page's rows; listed and ordered by
+/// IslandCore's NoParentItem.
 extension NoParentItem {
     @MainActor
     static func items(model: IslandModel, now: Date) -> [NoParentItem] {
-        items(sessions: model.store.listed, jobs: model.jobs, now: now)
+        items(sessions: model.store.listed, jobs: model.jobs, now: now, on: .code)
     }
 
     @MainActor @ViewBuilder

@@ -69,7 +69,7 @@ enum DemoData {
     }
 
     /// Claude Desktop chats (replying, waiting, read) and a background job whose own session
-    /// isn't listed, all under the All page's "No parent".
+    /// isn't listed: the chats on the Desktop page, the job under Code's "No parent".
     static func chatJobs() -> JobsStore {
         func ms(_ ago: TimeInterval) -> Date { now.addingTimeInterval(-ago) }
         var replying = DesktopChat(id: "00000000-0000-4000-8000-0000000000c1")

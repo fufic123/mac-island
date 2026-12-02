@@ -123,26 +123,26 @@ Recurring scheduled tasks from Claude Desktop (Code tab), Cowork and Claude Code
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/feature-pages.png" alt="The Cowork page with page dots and page names under the header"></td>
+    <td width="50%"><img src="assets/screenshots/feature-pages.png" alt="The Desktop page with page dots and page names under the header"></td>
     <td width="50%"><img src="assets/screenshots/feature-update.png" alt="Update required: the island asks to install the new version"></td>
   </tr>
   <tr>
-    <td><b>Pages.</b> All (the tree), Code, Cowork and Jobs. The page name and a short count sit beside the notch; under them, the page dots (amber where something needs you) and the neighbours' names. Click a dot or a name, or swipe with two fingers, to turn the page; turning never folds the island.</td>
+    <td><b>Pages.</b> Code (the tree, where the island opens), Desktop (Claude Desktop chats and Cowork) and Jobs. The page name and a short count sit beside the notch; under them, the page dots (amber where something needs you) and the neighbours' names. Click a dot or a name, or swipe with two fingers, to turn the page; turning never folds the island.</td>
     <td><b>Automatic updates.</b> A new release must be installed before the island is usable again. By default it downloads, checks the signature and restarts on the new version by itself; with automatic install off, click <b>Update now</b>.</td>
   </tr>
   <tr>
-    <td><img src="assets/screenshots/feature-chats.png" alt="Claude Desktop chats with a Chat badge under No parent: waiting for you, replying, read"></td>
+    <td><img src="assets/screenshots/feature-chats.png" alt="Claude Desktop chats with a Chat badge on the Desktop page: waiting for you, replying, read"></td>
     <td></td>
   </tr>
   <tr>
-    <td><b>Claude Desktop chats.</b> Regular chats from Claude Desktop sit on All under "No parent", with a Chat badge: replying, waiting for you, or replied and unread. Click one to open it in Claude.</td>
+    <td><b>Claude Desktop chats.</b> Regular chats from Claude Desktop sit on the Desktop page beside Cowork, with a Chat badge: replying, waiting for you, or replied and unread. Click one to open it in Claude.</td>
     <td></td>
   </tr>
 </table>
 
 Also:
 
-- **The tree.** On All, each Code session carries its running subagents, its background agent jobs (`claude --bg`) with what they need, and the PRs they opened. Cowork sessions and jobs without an open session go under "No parent".
+- **The tree.** On Code, each session carries its running subagents, its background agent jobs (`claude --bg`) with what they need, and the PRs they opened. Jobs without an open session go under "No parent"; Cowork sessions are on the Desktop page.
 - **Claude Desktop.** Code sessions from Claude Desktop's Code tab show up too, under their chat titles. Desktop keeps them running, so ones idle longer than a set time (24 hours by default) are hidden until something happens in them again.
 - **Esc and API errors.** A turn stopped with Esc, or by an API error, shows as stopped instead of running forever.
 - **Sessions the hooks missed** (started before the island, or in a client without hooks) are found from Claude Code's transcripts.

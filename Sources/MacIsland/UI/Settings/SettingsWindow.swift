@@ -163,9 +163,9 @@ struct SettingsView: View {
             toggleRow("Show background agent jobs in the tree", Binding(get: { prefs.trackJobs }, set: { prefs.trackJobs = $0 }))
             note("Jobs started with claude --bg, nested under the session they came from (or under No parent), with what they need and the PRs they opened.")
             toggleRow("Cowork sessions", Binding(get: { prefs.trackCowork }, set: { prefs.trackCowork = $0 }))
-            note("Cowork tasks in Claude Desktop, on their own page; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
+            note("Cowork tasks in Claude Desktop, on the Desktop page; one waiting for you lights amber. Read from files on this Mac; clicking one opens it in Claude.")
             toggleRow("Claude chats", Binding(get: { prefs.trackChats }, set: { prefs.trackChats = $0 }))
-            note("Regular chats in Claude Desktop, on the All page: one replying, one whose reply you haven't read yet. Read from Claude Desktop's cache on this Mac, so a reply shows a few seconds late; clicking one opens it in Claude.")
+            note("Regular chats in Claude Desktop, on the Desktop page: one replying, one whose reply you haven't read yet. Read from Claude Desktop's cache on this Mac, so a reply shows a few seconds late; clicking one opens it in Claude.")
         }
     }
 

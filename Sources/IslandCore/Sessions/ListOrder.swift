@@ -24,9 +24,9 @@ public enum ListOrder {
     }
 }
 
-/// Something without a Code session above it, for the All page's "No parent" group: Cowork
-/// sessions, Claude Desktop chats and scheduled runs that are busy or waiting for you, and jobs
-/// whose session isn't open.
+/// Something without a Code session above it. On the Code page, the "No parent" group: background
+/// jobs whose session isn't open. On the Desktop page: Cowork sessions, and Claude Desktop chats
+/// and scheduled runs that are busy or waiting for you.
 public enum NoParentItem: Identifiable, Sendable {
     case cowork(DesktopSession)
     case chat(DesktopChat)
@@ -48,32 +48,31 @@ public enum NoParentItem: Identifiable, Sendable {
     /// Needing you first, then working, then the rest; within that in start order, so a row
     /// doesn't move each time it does something.
     @MainActor
-    public static func items(sessions listed: [AgentSession], jobs store: JobsStore, now: Date) -> [NoParentItem] {
+    public static func items(sessions listed: [AgentSession], jobs store: JobsStore, now: Date, on page: PanelPage) -> [NoParentItem] {
         // Background jobs' own sessions aren't listed, so their jobs come here.
         let sessions = Set(listed.map(\.id))
         // A run or Cowork session the hooks already list as a session is that session's row.
         let shown = Set(listed.flatMap(IslandLists.identities(of:)))
         func listedAsSession(_ s: DesktopSession) -> Bool { IslandLists.identities(of: s).contains(where: shown.contains) }
         var items: [(rank: Int, start: Date, item: NoParentItem)] = []
-        for s in store.coworkSessions(at: now) {
-            let status = s.status(at: now)
+        // Cowork lists every session it keeps, as its own page did.
+        for s in store.coworkSessions(at: now) where page == .desktop {
             let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
-            guard status == .needsYou || status == .running || now.timeIntervalSince(at) < recent, !listedAsSession(s) else { continue }
-            items.append((JobsStore.rank(status), s.createdAt ?? at, .cowork(s)))
+            items.append((JobsStore.rank(s.status(at: now)), s.createdAt ?? at, .cowork(s)))
         }
         // Chats: replying, waiting for you, unread, or settled a moment ago.
-        for chat in store.chats {
+        for chat in store.chats where page == .desktop {
             let rank = store.chatRank(chat, at: now)
             guard rank < 3 || now.timeIntervalSince(chat.lastActivityAt) < recent else { continue }
             items.append((min(rank, 2), chat.createdAt ?? .distantPast, .chat(chat)))
         }
-        for run in store.scheduledRuns {
+        for run in store.scheduledRuns where page == .desktop {
             let status = run.status(at: now)
             // A run Claude Code's hooks already show is listed as that session.
             guard status == .needsYou || status == .running, !listedAsSession(run) else { continue }
             items.append((JobsStore.rank(status), run.createdAt ?? .distantPast, .run(run)))
         }
-        for job in store.jobs where job.owner(among: sessions) == nil && !shown.contains("job:" + job.id) {
+        for job in store.jobs where page == .code && job.owner(among: sessions) == nil && !shown.contains("job:" + job.id) {
             let at = job.lastActivityAt
             guard job.state == .blocked || job.state == .working || now.timeIntervalSince(at) < recent else { continue }
             items.append((job.needsYou ? 0 : job.state == .working ? 1 : 2, job.createdAt ?? at, .job(job)))

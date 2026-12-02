@@ -137,13 +137,13 @@ final class Preferences {
         return result
     }
 
-    /// Cowork's own sessions, on the Cowork page.
+    /// Cowork's own sessions, on the Desktop page.
 
     var trackCowork: Bool {
         didSet { defaults.set(trackCowork, forKey: "trackCowork") }
     }
 
-    /// Claude Desktop's regular chats, on the All page.
+    /// Claude Desktop's regular chats, on the Desktop page.
     var trackChats: Bool {
         didSet { defaults.set(trackChats, forKey: "trackChats") }
     }

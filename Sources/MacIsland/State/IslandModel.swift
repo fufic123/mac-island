@@ -81,21 +81,9 @@ struct Peek: Equatable {
     }
 }
 
-/// The open panel's pages, one per source; swiped with two fingers.
-enum PanelPage: String, CaseIterable, Identifiable {
-    case all, code, cowork, jobs
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .all: "All"
-        case .code: "Code"
-        case .cowork: "Cowork"
-        case .jobs: "Jobs"
-        }
-    }
-
+extension PanelPage {
     /// Lists Code sessions, whose rows can be removed.
-    var listsSessions: Bool { self == .all || self == .code }
+    var listsSessions: Bool { self == .code }
 }
 
 @MainActor
@@ -105,7 +93,7 @@ final class IslandModel {
     /// Background jobs, scheduled tasks and Cowork sessions.
     let jobs: JobsStore
     var isExpanded = false {
-        // The idle list closes with the island; the next opening starts on All.
+        // The idle list closes with the island; the next opening starts on Code.
         didSet {
             if !isExpanded {
                 showsIdle = false
@@ -114,7 +102,7 @@ final class IslandModel {
                 selectedRunId = nil
                 selectedTaskId = nil
                 selectedJobsDay = nil
-                page = .all
+                page = .home
                 pageDrag = 0
                 isPageDragging = false
                 heldBodyHeight = 0
@@ -122,7 +110,7 @@ final class IslandModel {
         }
     }
     /// The page shown while the island is open.
-    var page: PanelPage = .all
+    var page: PanelPage = .home
     /// After a page turn the open panel keeps the taller of the two pages' heights, so a
     /// shorter page never shrinks the island out from under the cursor (which used to read as
     /// the cursor leaving, and collapsed it). Let go on collapse, or once the cursor really
@@ -316,31 +304,38 @@ final class IslandModel {
 
     // MARK: Pages
 
-    /// Pages with something on them; All always. Code only joins when other sources have
-    /// something, since alone it would repeat All.
+    /// Pages with something on them, in order: Code always, then Desktop and Jobs when they
+    /// have something (an empty one is left out, the rest keep their order).
     var pages: [PanelPage] {
         let now = Date()
-        var result: [PanelPage] = [.all]
-        let cowork = !jobs.coworkSessions(at: now).isEmpty
         // Jobs: recurring scheduled tasks from any source. Background agent jobs stay in the
         // tree, under their session.
-        let scheduled = !jobs.recurringTasks.isEmpty
-        if hasSessions && (cowork || scheduled) { result.append(.code) }
-        if cowork { result.append(.cowork) }
-        if scheduled { result.append(.jobs) }
-        return result
+        return PanelPage.pages(desktop: !desktopItems(at: now).isEmpty, jobs: !jobs.recurringTasks.isEmpty)
     }
 
-    /// The page shown, or All once its own page has emptied.
-    var currentPage: PanelPage { pages.contains(page) ? page : .all }
+    /// The Desktop page's rows: Cowork sessions, Claude Desktop chats and scheduled runs.
+    func desktopItems(at now: Date) -> [NoParentItem] {
+        NoParentItem.items(sessions: store.listed, jobs: jobs, now: now, on: .desktop)
+    }
+
+    /// The page shown, or Code once its own page has emptied.
+    var currentPage: PanelPage { PanelPage.shown(page, among: pages) }
 
     /// Something on the page waits for the user.
     func needsYou(on page: PanelPage) -> Bool {
         let now = Date()
         switch page {
-        case .all: return store.needsAttention || jobs.needsYou(at: now)
-        case .code: return store.needsAttention
-        case .cowork: return jobs.coworkSessions(at: now).contains { $0.status(at: now) == .needsYou }
+        case .code:
+            return store.needsAttention
+                || NoParentItem.items(sessions: store.listed, jobs: jobs, now: now, on: .code).contains { if case let .job(j) = $0 { j.needsYou } else { false } }
+        case .desktop:
+            return desktopItems(at: now).contains {
+                switch $0 {
+                case let .cowork(s), let .run(s): s.status(at: now) == .needsYou
+                case let .chat(c): jobs.chatStatus(c, at: now) == .needsYou
+                case .job: false
+                }
+            }
         case .jobs: return jobs.recurringRuns.contains { $0.status(at: now) == .needsYou }
         }
     }
@@ -497,7 +492,7 @@ final class IslandModel {
         selectedTaskId = nil
         selectedJobsDay = nil
         isExpanded = true
-        page = pages.contains(.jobs) ? .jobs : .all
+        page = PanelOpening.jobs.page(among: pages)
     }
 
     /// The response of the finished run that has waited longest to be read, which reads it;
@@ -506,7 +501,7 @@ final class IslandModel {
         guard let run = jobs.oldestUnreadRun(at: clock) else { return openJobs() }
         peek = nil
         selectedTaskId = nil
-        page = pages.contains(.jobs) ? .jobs : .all
+        page = PanelOpening.jobReport.page(among: pages)
         selectedRunId = run.id
         isExpanded = true
     }
@@ -525,7 +520,7 @@ final class IslandModel {
         peek = nil
         selectedSessionId = nil
         selectedTaskId = nil
-        page = pages.contains(.jobs) ? .jobs : .all
+        page = PanelOpening.jobReport.page(among: pages)
         autoOpenedRunId = runId
         autoOpenedRunHovered = false
         selectedRunId = runId

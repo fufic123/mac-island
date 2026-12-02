@@ -145,14 +145,16 @@ enum ScreenshotRenderer {
                                     summary: "Rewrote the install guide and fixed 4 broken links."))
         shots.append(Shot(name: "feature-done", model: doneModel))
 
-        // Claude work beyond Code: the tree on All (background agent jobs under their session),
-        // the Cowork page, the Jobs page.
+        // Claude work beyond Code: the tree on Code (background agent jobs under their session),
+        // the Desktop page (chats and Cowork), the Jobs page.
         let tree = DemoData.treeStore()
         shots.append(Shot(name: "feature-tree", model: expanded(tree, jobs: DemoData.demoJobs())))
-        // Claude Desktop chats and a background job without a listed session, under "No parent".
-        shots.append(Shot(name: "feature-chats", model: expanded(DemoData.demoStore(), jobs: DemoData.chatJobs())))
+        // Claude Desktop chats on the Desktop page.
+        let chatsModel = expanded(DemoData.demoStore(), jobs: DemoData.chatJobs())
+        chatsModel.page = .desktop
+        shots.append(Shot(name: "feature-chats", model: chatsModel))
         let coworkModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
-        coworkModel.page = .cowork
+        coworkModel.page = .desktop
         shots.append(Shot(name: "feature-pages", model: coworkModel))
         // The collapsed island's jobs clock: no jobs, jobs at rest, two runs under way, one run
         // needing you, an unread response (two frames of the blink), and needing you over unread.
