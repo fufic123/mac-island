@@ -971,6 +971,7 @@ func runLifecycleChecks() {
 
 runLivenessChecks()
 runJobChecks()
+runCloudJobChecks()
 runLifecycleChecks()
 runOrderChecks()
 runBusyChecks()

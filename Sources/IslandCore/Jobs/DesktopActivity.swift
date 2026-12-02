@@ -15,7 +15,8 @@ public enum DesktopSource: String, Sendable, CaseIterable {
     }
 }
 
-/// A scheduled task from Claude Desktop's scheduled-tasks.json.
+/// A scheduled task: from Claude Desktop's scheduled-tasks.json, its query cache (the tasks that
+/// run in the cloud, which Desktop keeps nowhere else on this Mac), or a Claude Code cron.
 public struct ScheduledTask: Identifiable, Sendable, Equatable {
     public let id: String
     public var name: String
@@ -33,6 +34,10 @@ public struct ScheduledTask: Identifiable, Sendable, Equatable {
     public var skips: [Date] = []
     /// A run that failed to start is being retried.
     public var retrying = false
+    /// The next run as the scheduler announced it (cloud tasks carry one).
+    public var nextRunAt: Date?
+    /// The cron is in UTC rather than this Mac's time zone.
+    public var cronIsUtc = false
 
     public init(id: String, name: String, source: DesktopSource) {
         self.id = id
@@ -43,17 +48,25 @@ public struct ScheduledTask: Identifiable, Sendable, Equatable {
     /// The next run, or nil while paused or once a one-off task is past.
     public func nextRun(after date: Date, calendar: Calendar = .current) -> Date? {
         guard enabled else { return nil }
-        if let cron { return cron.next(after: date, calendar: calendar) }
+        if let cron { return cron.next(after: date, calendar: cronCalendar(calendar)) }
         if let fireAt, fireAt > date { return fireAt }
+        if let nextRunAt, nextRunAt > date { return nextRunAt }
         return nil
     }
 
     /// Upcoming runs in a time range, for the week strip.
     public func runs(after start: Date, until end: Date, calendar: Calendar = .current) -> [Date] {
         guard enabled else { return [] }
-        if let cron { return cron.occurrences(after: start, until: end, limit: 50, calendar: calendar) }
+        if let cron { return cron.occurrences(after: start, until: end, limit: 50, calendar: cronCalendar(calendar)) }
         if let fireAt, fireAt > start, fireAt <= end { return [fireAt] }
         return []
+    }
+
+    private func cronCalendar(_ calendar: Calendar) -> Calendar {
+        guard cronIsUtc else { return calendar }
+        var utc = calendar
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        return utc
     }
 
     public var scheduleSummary: String {

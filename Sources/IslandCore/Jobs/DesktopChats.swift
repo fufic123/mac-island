@@ -97,7 +97,8 @@ public struct DesktopChat: Identifiable, Sendable, Equatable {
 /// Reads Claude Desktop's regular chats from the query cache its web view keeps in IndexedDB
 /// (~/Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.blob): the chat
 /// list (titles, live status, when a reply settled and when it was read) and the transcripts
-/// Desktop holds. Desktop rewrites that blob a moment after the cache changes; it is re-read
+/// Desktop holds. The same cache holds the scheduled tasks that run in the cloud
+/// ("saved-scheduled-tasks"), which Desktop writes nowhere else on this Mac. Desktop rewrites that blob a moment after the cache changes; it is re-read
 /// only when a newer one appears. No permission prompt: it's the app's own support folder.
 public final class DesktopChatReader: @unchecked Sendable {
     public static let blobRoot = DesktopActivityReader.base
@@ -106,7 +107,7 @@ public final class DesktopChatReader: @unchecked Sendable {
     private let lock = NSLock()
     /// Blobs looked at: path → (modified, size, is the query cache).
     private var looked: [String: (Date, Int, Bool)] = [:]
-    private var last: (path: String, modified: Date, chats: [DesktopChat])?
+    private var last: (path: String, modified: Date, chats: [DesktopChat], tasks: [ScheduledTask])?
     /// Chats untouched for longer are left out.
     public static let window: TimeInterval = 24 * 3600
 
@@ -115,6 +116,11 @@ public final class DesktopChatReader: @unchecked Sendable {
     }
 
     public func read(now: Date = .now) -> [DesktopChat] {
+        readCache(now: now).chats
+    }
+
+    /// The recent chats and every scheduled task in the newest query cache.
+    public func readCache(now: Date = .now) -> (chats: [DesktopChat], tasks: [ScheduledTask]) {
         lock.lock()
         defer { lock.unlock() }
         let fm = FileManager.default
@@ -138,7 +144,7 @@ public final class DesktopChatReader: @unchecked Sendable {
         for (file, modified, size) in files {
             if let seen = looked[file.path], seen.0 == modified, seen.1 == size {
                 guard seen.2 else { continue }
-                if let last, last.path == file.path, last.modified == modified { return Self.recent(last.chats, now: now) }
+                if let last, last.path == file.path, last.modified == modified { return (Self.recent(last.chats, now: now), last.tasks) }
             }
             // Blobs are rewritten whole, never in place, so a read either gets one or fails.
             guard let data = fm.contents(atPath: file.path) else { continue }
@@ -149,10 +155,11 @@ public final class DesktopChatReader: @unchecked Sendable {
             }
             looked[file.path] = (modified, size, true)
             let chats = Self.parse(cache).map { var chat = $0; chat.cacheAt = modified; return chat }
-            last = (file.path, modified, chats)
-            return Self.recent(chats, now: now)
+            let tasks = Self.parseScheduledTasks(cache)
+            last = (file.path, modified, chats, tasks)
+            return (Self.recent(chats, now: now), tasks)
         }
-        return []
+        return ([], [])
     }
 
     private static func recent(_ chats: [DesktopChat], now: Date) -> [DesktopChat] {
@@ -229,6 +236,47 @@ public final class DesktopChatReader: @unchecked Sendable {
         chat.isArchived = row["is_archived"] as? Bool ?? false
         chat.leafId = row["current_leaf_message_uuid"] as? String
         return chat
+    }
+
+    /// The scheduled tasks in a decoded query cache: Desktop's "saved-scheduled-tasks" query, a
+    /// list of the account's tasks as claude.ai returns them, cloud ones included. Cowork's are
+    /// tagged "cowork-…"; the rest belong to the Code tab.
+    public static func parseScheduledTasks(_ cache: [String: Any]) -> [ScheduledTask] {
+        let queries = (cache["clientState"] as? [String: Any])?["queries"] as? [Any] ?? []
+        var tasks: [ScheduledTask] = []
+        for case let query as [String: Any] in queries {
+            guard let name = ((query["queryKey"] as? [Any])?.first as? String)?.lowercased(),
+                  name.contains("scheduled-tasks") || name.contains("scheduled_tasks") else { continue }
+            let data = (query["state"] as? [String: Any])?["data"]
+            let dict = data as? [String: Any]
+            let list = data as? [Any] ?? dict?["scheduledTasks"] as? [Any] ?? dict?["data"] as? [Any] ?? []
+            for case let item as [String: Any] in list {
+                if let task = scheduledTask(item) { tasks.append(task) }
+            }
+        }
+        return tasks
+    }
+
+    static func scheduledTask(_ item: [String: Any]) -> ScheduledTask? {
+        guard let id = item["id"] as? String, !id.isEmpty else { return nil }
+        func text(_ keys: String...) -> String? {
+            keys.lazy.compactMap { (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        }
+        let tags = (item["tags"] as? [Any] ?? []).compactMap { ($0 as? String)?.lowercased() }
+        let cowork = tags.contains { $0.hasPrefix("cowork") || $0.hasPrefix("product:cowork") }
+        var task = ScheduledTask(id: id, name: text("displayName", "display_name", "name") ?? id, source: cowork ? .cowork : .code)
+        task.cronExpression = text("cronExpression", "cron_expression")
+        task.cron = task.cronExpression.flatMap(CronSchedule.init)
+        task.cronIsUtc = (item["cronIsUtc"] ?? item["cron_is_utc"]) as? Bool ?? false
+        task.fireAt = DesktopDate.parse(item["fireAt"] ?? item["fire_at"])
+        // Ended or suspended by the scheduler counts as paused: it won't run.
+        let stopped = text("endedReason", "ended_reason", "suspensionReason", "suspension_reason") != nil
+        task.enabled = ((item["enabled"] ?? item["is_enabled"]) as? Bool ?? true) && !stopped
+        task.lastRunAt = DesktopDate.parse(item["lastRunAt"] ?? item["last_run_at"])
+        task.nextRunAt = DesktopDate.parse(item["nextRunAt"] ?? item["next_run_at"])
+        task.model = text("model")
+        task.cwd = text("cwd", "filePath")
+        return task
     }
 
     /// The first line of the reply's last text block.

@@ -48,6 +48,15 @@ struct ScheduledPage: View {
                        upcoming: [ScheduledTask], paused: [ScheduledTask], recent: [DesktopSession]) -> some View {
         let prefs = model.prefs
         Group {
+            if model.jobs.blockedFolder != nil {
+                // macOS keeps the island out of Claude Desktop's folder: say so, not an empty page.
+                Text("Mac Island can't read Claude Desktop's folder, so its jobs can't show. Allow Mac Island in System Settings › Privacy & Security › Full Disk Access.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Crystal.amberText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+            }
             if !waiting.isEmpty {
                 section("Action required", color: Crystal.amberText)
                 ShowMoreList(model: model, key: "jobs.waiting", items: waiting) { runRow($0) }

@@ -55,6 +55,7 @@ public final class JobsStore {
     @ObservationIgnored private let chatReader: DesktopChatReader
     @ObservationIgnored private let crons: ClaudeCodeCronReader
     @ObservationIgnored private let jobsRoot: URL
+    @ObservationIgnored private let desktopBase: URL
     @ObservationIgnored private let transcriptsRoot: URL
     /// Claude's final message per run, read from the run's transcript, keyed by `responseKey`.
     public private(set) var responses: [String: String] = [:]
@@ -69,6 +70,7 @@ public final class JobsStore {
                 cronConfig: URL = ClaudeCodeCronReader.config, transcriptsRoot: URL = TranscriptScanner.root,
                 chatsRoot: URL = DesktopChatReader.blobRoot, reportedCrons: ReportedCrons = ReportedCrons()) {
         self.jobsRoot = jobsRoot
+        self.desktopBase = desktopBase
         self.transcriptsRoot = transcriptsRoot
         reader = DesktopActivityReader(base: desktopBase)
         chatReader = DesktopChatReader(root: chatsRoot)
@@ -91,28 +93,52 @@ public final class JobsStore {
         guard !running, now.timeIntervalSince(checkedAt) > 5 else { return }
         checkedAt = now
         running = true
-        let reader = reader, chatReader = chatReader, crons = crons, root = jobsRoot
+        let reader = reader, chatReader = chatReader, crons = crons, root = jobsRoot, base = desktopBase
         Task.detached(priority: .utility) {
-            let jobs = backgroundJobs ? BackgroundJobs.read(root: root) : []
-            let desktop = scheduled.subtracting([.cli])
-            var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
-            if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
-            if chats { snapshot.chats = chatReader.read() }
+            let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: root, desktopBase: base,
+                                 backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
             await MainActor.run {
                 self.running = false
-                self.load(jobs: jobs, snapshot: snapshot)
+                self.note(blocked: read.blocked)
+                self.load(jobs: read.jobs, snapshot: read.snapshot)
             }
         }
     }
 
     /// Reads every switched-on source on the calling thread, for the list dump.
     public func refreshNow(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, chats: Bool, now: Date = .now) {
+        let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: jobsRoot, desktopBase: desktopBase,
+                             backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
+        note(blocked: read.blocked)
+        load(jobs: read.jobs, snapshot: read.snapshot, now: now)
+    }
+
+    private nonisolated static func read(reader: DesktopActivityReader, chatReader: DesktopChatReader, crons: ClaudeCodeCronReader,
+                                         jobsRoot: URL, desktopBase: URL, backgroundJobs: Bool, scheduled: Set<DesktopSource>,
+                                         cowork: Bool, chats: Bool) -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot, blocked: URL?) {
         let jobs = backgroundJobs ? BackgroundJobs.read(root: jobsRoot) : []
         let desktop = scheduled.subtracting([.cli])
         var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
+        // Desktop's query cache: its chats, and the scheduled tasks that run in the cloud, which
+        // it keeps nowhere else. Those come after the local files', so a task in both shows once.
+        if chats || !desktop.isEmpty {
+            let cache = chatReader.readCache()
+            if chats { snapshot.chats = cache.chats }
+            snapshot.tasks += cache.tasks.filter { desktop.contains($0.source) }
+        }
         if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
-        if chats { snapshot.chats = chatReader.read() }
-        load(jobs: jobs, snapshot: snapshot, now: now)
+        let blocked = !desktop.isEmpty || cowork || chats ? DesktopAccess.blocked(desktopBase) : nil
+        return (jobs, snapshot, blocked)
+    }
+
+    /// A folder Claude Desktop keeps its records in that macOS wouldn't let the island read, so
+    /// its jobs can't show; the Jobs page says so instead of staying empty.
+    public private(set) var blockedFolder: URL?
+
+    private func note(blocked: URL?) {
+        guard blocked != blockedFolder else { return }
+        if let blocked { log.error("can't read \(blocked.path, privacy: .public): permission denied") }
+        blockedFolder = blocked
     }
 
     /// Replaces everything at once; also how checks and demo screenshots fill the store.
@@ -584,5 +610,31 @@ public enum ReportOpening {
     /// lit for one and no one waits for the person.
     public static func opensResponse(light: JobsLight?, sessionNeedsYou: Bool, pendingDecisions: Bool, onboardingShowing: Bool) -> Bool {
         light == .unread && !sessionNeedsYou && !pendingDecisions && !onboardingShowing
+    }
+}
+
+/// Whether macOS keeps the island out of Claude Desktop's folders.
+public enum DesktopAccess {
+    /// The first of Claude Desktop's folders the island has but can't list (a privacy setting or
+    /// a managed Mac's policy); nil when every one that exists reads.
+    public static func blocked(_ base: URL) -> URL? {
+        let folders = [base, base.appendingPathComponent("claude-code-sessions"),
+                       base.appendingPathComponent("local-agent-mode-sessions"),
+                       base.appendingPathComponent("IndexedDB")]
+        for folder in folders where FileManager.default.fileExists(atPath: folder.path) {
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            } catch {
+                if denied(error) { return folder }
+            }
+        }
+        return nil
+    }
+
+    static func denied(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoPermissionError { return true }
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(EPERM) || ns.code == Int(EACCES) { return true }
+        return (ns.userInfo[NSUnderlyingErrorKey] as? Error).map(denied) ?? false
     }
 }
