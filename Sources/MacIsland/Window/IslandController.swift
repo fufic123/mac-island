@@ -28,7 +28,13 @@ final class IslandController {
     /// Where the cursor was at the last hover update: only a cursor that actually moved can
     /// leave the island.
     private var lastMouse: NSPoint?
-    let swipeState = SwipeState()
+    /// The trackpad swipe in progress (see IslandController+Swipe).
+    var swipe = PageSwipe(threshold: IslandController.swipeThreshold)
+    /// When the fingers last moved the pages.
+    var swipeMovedAt: Date = .distantPast
+    /// The pages are following the fingers right now. A gesture that never reported its end
+    /// stops counting half a second after its last event.
+    var isSwiping: Bool { model.isPageDragging && Date.now.timeIntervalSince(swipeMovedAt) < 0.5 }
     private var panel: IslandPanel?
     private var hosting: NSView?
     private var geometry: NotchGeometry?
@@ -186,10 +192,15 @@ final class IslandController {
         }
         interruptTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
             MainActor.assumeIsolated { [weak self] in
-                store.checkInterrupts()
+                // Mid-swipe the frames go to the pages following the fingers; the next tick is
+                // 1.5 s away and catches up.
+                guard self?.isSwiping != true else { return }
+                // Everything that reads files does it off the main thread and folds the result in
+                // after: a blocking read here stalled the island for a tenth of a second.
+                store.checkInterruptsInBackground()
                 store.releaseDeadReplyWaiters()
                 store.refreshCosts()
-                store.discoverSubagents()
+                store.discoverSubagentsInBackground()
                 if Preferences.shared.discoverSessions { store.discoverSessions() }
                 let prefs = Preferences.shared
                 let desktopLimit = prefs.desktopIdleLimit.interval
@@ -200,8 +211,10 @@ final class IslandController {
                 model.jobs.save(to: Self.jobsSeenFile)
                 // Debug builds: a fault for anything listed twice on a page.
                 IslandLists.checkUnique(sessions: store, jobs: model.jobs)
-                let limits = UsageLimits.load()
-                if limits != model.limits { model.limits = limits }
+                Task.detached(priority: .utility) {
+                    let limits = UsageLimits.load()
+                    await MainActor.run { if limits != model.limits { model.limits = limits } }
+                }
                 self?.noticeFirstSession()
                 // The island can grow or shrink under a cursor that isn't moving.
                 self?.updateHover()
@@ -347,6 +360,8 @@ final class IslandController {
             let window = event.windowNumber
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Every scroll event of a swipe passes here: nothing to do unless a report is out.
+                if isScroll, !self.model.showsAutoOpenedRun { return }
                 let mouse = NSEvent.mouseLocation
                 if !isScroll {
                     let ignores = self.panel?.ignoresMouseEvents ?? true

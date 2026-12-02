@@ -980,6 +980,7 @@ runAgentProcessChecks()
 runAppPresenceChecks()
 runSettingsWindowChecks()
 runInterruptChecks()
+runSwipeChecks()
 runUpdateChecks()
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")

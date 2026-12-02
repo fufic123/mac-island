@@ -349,42 +349,97 @@ public final class SessionStore {
 
     /// How long Claude Code's process record may say "idle" mid-turn before the turn counts as
     /// stopped: a turn that ends normally sends its Stop well within this.
-    static let idleRecordGrace: TimeInterval = 4
+    nonisolated static let idleRecordGrace: TimeInterval = 4
 
     /// Esc in the terminal sends no hook event (no Stop either). Claude writes "[Request interrupted
     /// by user]" into the transcript when it cut off text or a tool call, which is read when the
     /// file changes; Esc while Claude was still thinking writes nothing there, but its process
     /// record (~/.claude/sessions/<pid>.json) turns "idle" with no Stop following.
     public func checkInterrupts(now: Date = .now) {
-        for (id, s) in sessions where s.status == .working || s.status.needsAttention {
-            guard let path = s.transcriptPath,
-                  let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-            else {
-                if s.status == .working, idleSinceTurn(s, now: now) { markInterrupted(id, now: now) }
-                continue
+        applyInterrupts(Self.judgeInterrupts(interruptProbes(), processRecord: processRecord, now: now), now: now)
+    }
+
+    /// The same, reading the transcripts and process records off the main thread: a working
+    /// session's transcript changes every few seconds, and each read parses its last 256 KB.
+    public func checkInterruptsInBackground(now: Date = .now) {
+        guard !interruptCheckRunning else { return }
+        let probes = interruptProbes()
+        guard !probes.isEmpty else { return }
+        interruptCheckRunning = true
+        let record = processRecord
+        Task.detached(priority: .utility) {
+            let verdicts = Self.judgeInterrupts(probes, processRecord: record, now: now)
+            await MainActor.run {
+                self.interruptCheckRunning = false
+                self.applyInterrupts(verdicts, now: now)
             }
-            if modified != transcriptChecked[id] {
-                transcriptChecked[id] = modified
-                // An interrupt written before this turn started is the previous turn's.
-                if modified > (s.turnStartedAt ?? .distantPast), Transcript.endsWithInterrupt(path) {
-                    markInterrupted(id, now: now)
-                    continue
-                }
-            }
-            // A turn that finished (its Stop lost) is left to discovery, which reads it as done.
-            guard s.status == .working, idleSinceTurn(s, now: now),
-                  TranscriptScanner.read(path: path, sessionId: id, modified: modified, now: now)?.phase != .done
-            else { continue }
-            markInterrupted(id, now: now)
         }
     }
 
-    /// The session's process says it has been at the prompt since after this turn started.
-    private func idleSinceTurn(_ s: AgentSession, now: Date) -> Bool {
-        guard let pid = s.pid, let record = processRecord(pid), record.sessionId == s.id,
+    @ObservationIgnored private var interruptCheckRunning = false
+
+    /// What `judgeInterrupts` needs of a session, copied so it can be read on another thread.
+    struct InterruptProbe: Sendable {
+        let id: String
+        let path: String?
+        let pid: Int32?
+        let working: Bool
+        let turnStartedAt: Date?
+        let lastEventAt: Date
+        let checked: Date?
+    }
+
+    struct InterruptVerdict: Sendable {
+        let id: String
+        let turnStartedAt: Date?
+        /// The transcript's modification date, when it was read this time.
+        let checked: Date?
+        let interrupted: Bool
+    }
+
+    private func interruptProbes() -> [InterruptProbe] {
+        sessions.values.filter { $0.status == .working || $0.status.needsAttention }.map {
+            InterruptProbe(id: $0.id, path: $0.transcriptPath, pid: $0.pid, working: $0.status == .working,
+                           turnStartedAt: $0.turnStartedAt, lastEventAt: $0.lastEventAt, checked: transcriptChecked[$0.id])
+        }
+    }
+
+    private nonisolated static func judgeInterrupts(_ probes: [InterruptProbe], processRecord: (Int32) -> ClaudeProcessRecord?,
+                                                    now: Date) -> [InterruptVerdict] {
+        probes.map { p in
+            let verdict = { (checked: Date?, interrupted: Bool) in
+                InterruptVerdict(id: p.id, turnStartedAt: p.turnStartedAt, checked: checked, interrupted: interrupted)
+            }
+            guard let path = p.path,
+                  let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            else { return verdict(nil, p.working && idleSinceTurn(p, processRecord: processRecord, now: now)) }
+            var checked: Date?
+            if modified != p.checked {
+                checked = modified
+                // An interrupt written before this turn started is the previous turn's.
+                if modified > (p.turnStartedAt ?? .distantPast), Transcript.endsWithInterrupt(path) { return verdict(checked, true) }
+            }
+            // A turn that finished (its Stop lost) is left to discovery, which reads it as done.
+            let stopped = p.working && idleSinceTurn(p, processRecord: processRecord, now: now)
+                && TranscriptScanner.read(path: path, sessionId: p.id, modified: modified, now: now)?.phase != .done
+            return verdict(checked, stopped)
+        }
+    }
+
+    /// Folds the verdicts in, skipping a session whose turn changed while they were read.
+    private func applyInterrupts(_ verdicts: [InterruptVerdict], now: Date) {
+        for v in verdicts {
+            guard let s = sessions[v.id], s.turnStartedAt == v.turnStartedAt else { continue }
+            if let checked = v.checked { transcriptChecked[v.id] = checked }
+            if v.interrupted, s.status == .working || s.status.needsAttention { markInterrupted(v.id, now: now) }
+        }
+    }
+
+    private nonisolated static func idleSinceTurn(_ p: InterruptProbe, processRecord: (Int32) -> ClaudeProcessRecord?, now: Date) -> Bool {
+        guard let pid = p.pid, let record = processRecord(pid), record.sessionId == p.id,
               record.status == "idle", let since = record.statusUpdatedAt
         else { return false }
-        return since > (s.turnStartedAt ?? s.lastEventAt) && now.timeIntervalSince(since) >= Self.idleRecordGrace
+        return since > (p.turnStartedAt ?? p.lastEventAt) && now.timeIntervalSince(since) >= idleRecordGrace
     }
 
     private func markInterrupted(_ id: String, now: Date, byUser: Bool = true) {
@@ -730,19 +785,56 @@ public final class SessionStore {
     /// Syncs subagents with Claude Code's subagent metadata and transcripts: adds running ones that
     /// sent no hook event yet (launched before the app started, or quietly waiting on CI), and
     /// ends ones that finished or died without a SubagentStop.
+    /// Reads on the calling thread; for checks and the list dump. The app uses
+    /// `discoverSubagentsInBackground`, since the reads take long enough to drop frames.
     public func discoverSubagents(now: Date = .now) {
         guard now.timeIntervalSince(subagentsCheckedAt) > 5 else { return }
         subagentsCheckedAt = now
+        let input = subagentScanInput()
+        applySubagents(titles: desktopTitles.lookup(input.desktop), found: subagentScanner(input.transcripts), now: now)
+    }
+
+    /// The same, with every file read (subagent metadata and transcripts, Claude Desktop's
+    /// titles) off the main thread; the results are folded in on it after.
+    public func discoverSubagentsInBackground(now: Date = .now) {
+        guard !subagentScanRunning, now.timeIntervalSince(subagentsCheckedAt) > 5 else { return }
+        subagentsCheckedAt = now
+        subagentScanRunning = true
+        let input = subagentScanInput()
+        let titles = desktopTitles, scanner = subagentScanner
+        Task.detached(priority: .utility) {
+            let names = titles.lookup(input.desktop)
+            let found = scanner(input.transcripts)
+            await MainActor.run {
+                self.subagentScanRunning = false
+                self.applySubagents(titles: names, found: found, now: now)
+            }
+        }
+    }
+
+    /// Reads each session's subagents from its transcript path (session id → path). Swappable
+    /// so a check can see which thread it runs on.
+    @ObservationIgnored public var subagentScanner: @Sendable ([String: String]) -> [String: [Transcript.SubagentInfo]] = {
+        $0.mapValues { Transcript.subagents(sessionTranscript: $0) }
+    }
+    @ObservationIgnored private var subagentScanRunning = false
+
+    private func subagentScanInput() -> (desktop: [String], transcripts: [String: String]) {
+        (sessions.values.filter { $0.termProgram == "claude-desktop" }.map(\.id),
+         sessions.compactMapValues(\.transcriptPath))
+    }
+
+    private func applySubagents(titles: [String: DesktopTitles.Entry], found scanned: [String: [Transcript.SubagentInfo]], now: Date) {
         // Claude Desktop names a chat after its first turn and may rename it later.
-        for (id, s) in sessions where s.termProgram == "claude-desktop" {
-            let title = desktopTitles.title(forSession: id)
-            if let title, title != s.desktopTitle { sessions[id]?.desktopTitle = title }
-            let desktopId = desktopTitles.desktopId(forSession: id)
-            if let desktopId, desktopId != s.desktopSessionId { sessions[id]?.desktopSessionId = desktopId }
+        for (id, entry) in titles {
+            guard let s = sessions[id] else { continue }
+            if let title = entry.title, title != s.desktopTitle { sessions[id]?.desktopTitle = title }
+            if let desktopId = entry.desktopId, desktopId != s.desktopSessionId { sessions[id]?.desktopSessionId = desktopId }
         }
         for (id, s) in sessions {
             var updated = s
-            let found = s.transcriptPath.map { Transcript.subagents(sessionTranscript: $0) } ?? []
+            // A session that got its transcript after the scan waits for the next one.
+            guard let found = scanned[id] ?? (s.transcriptPath == nil ? [] : nil) else { continue }
             // A subagent with no transcript to follow, and nothing from its session for as long as
             // a running one would take to write, ended without a word (killed with its session):
             // it mustn't keep the session working forever.

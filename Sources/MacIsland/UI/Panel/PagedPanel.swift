@@ -82,8 +82,7 @@ struct PagedPanel: View {
     }
 
     private func strip(pages: [PanelPage], index: Int) -> some View {
-        let x = -CGFloat(index) * Self.pageWidth + model.pageDrag
-        return HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             ForEach(Array(pages.enumerated()), id: \.element) { i, p in
                 let isCurrent = i == index
                 MeasuredScroll(extra: Self.dotsHeight) {
@@ -103,13 +102,12 @@ struct PagedPanel: View {
                 .allowsHitTesting(isCurrent)
             }
         }
-        .offset(x: x)
+        .modifier(PageStripOffset(model: model, index: index))
         .frame(width: IslandModel.panelWidth, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
         // Pages slide through the panel's bounds while turning; at rest only the current one
         // is inside them.
         .clipped()
-        .animation(model.isPageDragging ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: x)
     }
 
     private func pageTitle(_ page: PanelPage) -> some View {
@@ -234,4 +232,20 @@ struct PagedPanel: View {
     }
 
     private static var idleDot: Color { Theme.isGlass ? .white.opacity(0.28) : Color(hex: 0x48484A) }
+}
+
+/// Slides the strip of pages to the current one and with the fingers. Only this modifier reads
+/// the drag, and a modifier's body never rebuilds the content it wraps, so a swipe's hundred-odd
+/// scroll events move the strip without re-rendering every page (rows, trees, measurements) on
+/// each of them. The drag follows the fingers unanimated; lift-off settles with one spring.
+private struct PageStripOffset: ViewModifier {
+    let model: IslandModel
+    let index: Int
+
+    func body(content: Content) -> some View {
+        let x = -CGFloat(index) * PagedPanel.pageWidth + model.pageDrag
+        content
+            .offset(x: x)
+            .animation(model.isPageDragging ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: x)
+    }
 }

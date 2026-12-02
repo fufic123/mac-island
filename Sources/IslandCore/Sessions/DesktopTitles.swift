@@ -26,6 +26,21 @@ final class DesktopTitles: @unchecked Sendable {
         return desktopIds[id]
     }
 
+    /// Title and Desktop id of each session, re-reading the folder once for all of them. Reads
+    /// files: called off the main thread (see SessionStore.discoverSubagentsInBackground).
+    func lookup(_ ids: [String]) -> [String: Entry] {
+        guard !ids.isEmpty else { return [:] }
+        refresh()
+        var result: [String: Entry] = [:]
+        for id in ids { result[id] = Entry(title: titles[id], desktopId: desktopIds[id]) }
+        return result
+    }
+
+    struct Entry: Sendable {
+        let title: String?
+        let desktopId: String?
+    }
+
     private func refresh() {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
