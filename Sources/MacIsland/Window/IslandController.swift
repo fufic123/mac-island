@@ -429,9 +429,6 @@ final class IslandController {
         case .clipboard:
             store.replyNotDelivered(sessionId: session.id)
             showPeek(Peek(kind: .replyNotSent(project: session.projectName)))
-            // Claude Desktop has no way in for a reply and its window can't be checked before
-            // typing: open the chat, so the copied reply is one ⌘V away.
-            if session.termProgram == "claude-desktop" { TerminalFocuser.focus(session) }
         }
     }
 

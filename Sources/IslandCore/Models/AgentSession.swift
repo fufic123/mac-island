@@ -191,7 +191,7 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Clicking the row opens it in the island rather than jumping to the terminal. While Claude
     /// is busy the terminal is where things happen, so the click goes there.
     public var opensDetail: Bool {
-        status != .working && !status.needsAttention && (canReply || lastMessage != nil)
+        status != .working && !status.needsAttention && (takesReplyNow || lastMessage != nil)
     }
 
     /// Clock shown while nothing runs: the last turn's length, frozen.

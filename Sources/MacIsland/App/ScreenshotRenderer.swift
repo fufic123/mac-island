@@ -103,6 +103,19 @@ enum ScreenshotRenderer {
         waitForReply(reply, "docs")
         shots.append(Shot(name: "feature-reply", model: expanded(reply, selected: "docs")))
 
+        // Where replies go is decided by where the session runs: a terminal session gets the
+        // reply field, a Claude Desktop one only "Open in Claude".
+        let terminal = DemoData.demoStore()
+        waitForReply(terminal, "docs")
+        shots.append(Shot(name: "reply-terminal", model: expanded(terminal, selected: "docs")))
+        let desktop = DemoData.demoStore()
+        DemoData.apply(desktop, "landing", ["hook_event_name": "UserPromptSubmit", "prompt": "Tighten the hero copy"], ago: 300, term: "claude-desktop")
+        DemoData.apply(desktop, "landing", ["hook_event_name": "Stop",
+                                            "last_assistant_message": "Shortened the hero to one line and moved the pricing link up. Want a variant with the customer quote first?"],
+                       ago: 90, term: "claude-desktop")
+        waitForReply(desktop, "landing", term: "claude-desktop")
+        shots.append(Shot(name: "reply-desktop", model: expanded(desktop, selected: "landing")))
+
         let queued = DemoData.demoStore()
         queued.reply(sessionId: "web", text: "Also run the e2e tests before you open the PR")
         shots.append(Shot(name: "feature-queued", model: expanded(queued, selected: "web")))
@@ -271,11 +284,11 @@ enum ScreenshotRenderer {
     }
 
     /// A reply hook waiting on a socket pair, so the session shows its reply field.
-    private static func waitForReply(_ store: SessionStore, _ project: String) {
+    private static func waitForReply(_ store: SessionStore, _ project: String, term: String = "iTerm.app") {
         var fds: [Int32] = [0, 0]
         socketpair(AF_UNIX, SOCK_STREAM, 0, &fds)
         let data = try! JSONSerialization.data(withJSONObject: [
-            "source": "claude", "await_reply": true, "hook_pid": getpid(),
+            "source": "claude", "await_reply": true, "hook_pid": getpid(), "term_program": term,
             "payload": ["session_id": project, "cwd": "/Users/me/\(project)", "hook_event_name": "Stop"],
         ])
         store.apply(try! HookEnvelope.decode(data), reply: .awaitReply(HookConnection(fd: fds[0])))

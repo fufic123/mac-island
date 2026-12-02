@@ -71,7 +71,7 @@ struct SessionRow: View {
             Spacer(minLength: 8)
             if isHovered {
                 HStack(spacing: 6) {
-                    Text(session.canReply ? "Reply" : session.opensDetail ? "Details" : "Open terminal")
+                    Text(hoverHint)
                         .font(.system(size: 13))
                     Text("↩")
                         .font(.system(size: 12))
@@ -96,6 +96,13 @@ struct SessionRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: height)
+    }
+
+    /// What a click does. A Claude Desktop session never says "Reply": it opens in Claude.
+    private var hoverHint: String {
+        if session.takesReplyNow { return "Reply" }
+        if session.opensDetail { return "Details" }
+        return session.replyCapability.opensInClaude ? "Open in Claude" : "Open terminal"
     }
 
     private var action: String {

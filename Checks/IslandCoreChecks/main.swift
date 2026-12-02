@@ -15,10 +15,12 @@ func check(_ condition: @autoclosure () -> Bool, _ name: String) {
     }
 }
 
-func envelope(_ payload: [String: Any]) -> HookEnvelope {
+func envelope(_ payload: [String: Any], term: String? = nil) -> HookEnvelope {
     var full: [String: Any] = ["session_id": "s1", "cwd": "/tmp/demo"]
     full.merge(payload) { _, new in new }
-    let data = try! JSONSerialization.data(withJSONObject: ["source": "claude", "payload": full])
+    var outer: [String: Any] = ["source": "claude", "payload": full]
+    if let term { outer["term_program"] = term }
+    let data = try! JSONSerialization.data(withJSONObject: outer)
     return try! HookEnvelope.decode(data)
 }
 
@@ -242,7 +244,7 @@ MainActor.assumeIsolated {
     // the reply hook only hears that it can stop waiting.
     var typed: [(String, String, Bool)] = []
     store.onDeliverReply = { session, text, waiting in typed.append((session.id, text, waiting)) }
-    store.apply(envelope(["session_id": "busy", "hook_event_name": "UserPromptSubmit", "prompt": "go"]))
+    store.apply(envelope(["session_id": "busy", "hook_event_name": "UserPromptSubmit", "prompt": "go"], term: "iTerm.app"))
     store.reply(sessionId: "busy", text: "also check the tests")
     check(store.sessions["busy"]?.queuedReply == "also check the tests", "a reply to a busy session is queued")
     var fds: [Int32] = [0, 0]
@@ -993,6 +995,7 @@ runSwipeChecks()
 runUpdateChecks()
 runPerfChecks()
 runReplyChecks()
+runReplyCapabilityChecks()
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

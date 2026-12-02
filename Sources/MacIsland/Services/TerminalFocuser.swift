@@ -13,9 +13,7 @@ enum TerminalFocuser {
         // Sessions found from transcripts (or whose hook didn't pass TERM_PROGRAM / the tty) still
         // have a pid: the hosting app and the process's terminal tell the same thing.
         // Claude Desktop opens the exact chat from its claude://code link.
-        if session.termProgram == "claude-desktop", let id = session.desktopSessionId,
-           id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil,
-           let url = URL(string: "claude://code/continue?session=\(id)") {
+        if let url = session.source.claudeURL {
             if NSWorkspace.shared.open(url) {
                 log.info("opened Claude Desktop chat")
                 return

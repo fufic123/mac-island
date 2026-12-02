@@ -30,7 +30,6 @@ func runReplyChecks() {
     check(pick("vscode") == .vscode, "VS Code / Cursor: the bundled extension types into the integrated terminal")
     check(pick("ghostty") == .clipboard && pick("WarpTerminal") == .clipboard && pick(nil, tty: nil) == .clipboard,
           "Ghostty, Warp, unknown terminals: the clipboard, never keystrokes into an unverifiable window")
-    check(pick("claude-desktop", tty: nil) == .clipboard, "Claude Desktop: the clipboard")
     check(pick(nil, tty: nil, window: false, hook: true) == .hookNote, "no window anywhere: the hook note, the last resort")
     check(pick(nil, tty: nil, window: false, hook: false) == .clipboard, "no window and no hook: the clipboard")
 

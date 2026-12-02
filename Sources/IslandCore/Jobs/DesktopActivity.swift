@@ -182,9 +182,7 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
     /// own menus do (claude://code/continue), a Cowork one at /cowork/<id>, the route the app's
     /// own notifications for it take.
     public var openURL: URL? {
-        guard id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil else { return nil }
-        if source == .cowork { return URL(string: "claude://claude.ai/cowork/\(id)") }
-        return URL(string: "claude://code/continue?session=\(id)")
+        (source == .cowork ? SessionSource.cowork(id: id) : .desktopCode(sessionId: id)).claudeURL
     }
 
     /// Where the run opens, most exact first: its own conversation, else its job's page, else

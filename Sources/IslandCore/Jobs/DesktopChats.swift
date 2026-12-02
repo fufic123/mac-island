@@ -89,8 +89,7 @@ public struct DesktopChat: Identifiable, Sendable, Equatable {
 
     /// The chat in Claude Desktop, by the route its own notifications for chats take.
     public var openURL: URL? {
-        guard id.range(of: "^[0-9a-fA-F-]{36}$", options: .regularExpression) != nil else { return nil }
-        return URL(string: "claude://claude.ai/chat/\(id.lowercased())")
+        SessionSource.desktopChat(id: id).claudeURL
     }
 }
 

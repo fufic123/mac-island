@@ -75,8 +75,9 @@ public enum ReplyMethod: Equatable, Sendable {
 public enum ReplyRouting {
     /// Picks the way to deliver a reply to a session. Only terminals that can say which tty (or
     /// process) a pane or tab belongs to are typed into, so the target can be checked first.
-    /// Others (Ghostty, Warp, Claude Desktop…) get the clipboard: pasting into whatever window is
-    /// in front can't be checked to be Claude's, and Return there could run a shell command.
+    /// Others (Ghostty, Warp…) get the clipboard: pasting into whatever window is in front can't
+    /// be checked to be Claude's, and Return there could run a shell command. Claude Desktop never
+    /// gets here: it takes no reply at all (see ReplyCapability).
     /// - `hasWindow`: the session's process runs under a GUI app.
     /// - `hookWaiting`: the session's background Stop hook is connected.
     /// - `kittyAddress`: KITTY_LISTEN_ON, already checked with `safeKittyAddress`.

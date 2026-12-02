@@ -215,10 +215,10 @@ enum DemoData {
 
     /// Feeds a made-up hook event to the store, `ago` seconds before `now`.
     static func apply(_ store: SessionStore, _ project: String, _ payload: [String: Any], ago: TimeInterval,
-                      reply: HookReply? = nil) {
+                      reply: HookReply? = nil, term: String = "iTerm.app") {
         var full: [String: Any] = ["session_id": project, "cwd": "/Users/me/\(project)"]
         full.merge(payload) { _, new in new }
-        guard let data = try? JSONSerialization.data(withJSONObject: ["source": "claude", "term_program": "iTerm.app",
+        guard let data = try? JSONSerialization.data(withJSONObject: ["source": "claude", "term_program": term,
                                                                       "git_branch": "main", "payload": full]),
               let envelope = try? HookEnvelope.decode(data) else { return }
         store.apply(envelope, reply: reply, at: now.addingTimeInterval(-ago))

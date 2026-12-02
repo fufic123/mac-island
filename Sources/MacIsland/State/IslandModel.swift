@@ -402,7 +402,7 @@ final class IslandModel {
     /// the session like any reply. Nothing else is a safe way to deliver it.
     func replyChannel(for job: BackgroundJob) -> AgentSession? {
         guard job.needsYou, job.suggestedReply != nil, let id = job.sessionId,
-              let session = store.sessions[id], session.canReply else { return nil }
+              let session = store.sessions[id], session.takesReplyNow else { return nil }
         return session
     }
 

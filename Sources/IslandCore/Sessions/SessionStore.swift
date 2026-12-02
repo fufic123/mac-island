@@ -539,7 +539,9 @@ public final class SessionStore {
     /// is idle; it lets go once the prompt lands (UserPromptSubmit) and never passes the text on.
     public func reply(sessionId: String, text: String, now: Date = .now) {
         let text = ReplyText.normalized(text)
-        guard !text.isEmpty, sessions[sessionId] != nil else { return }
+        // Claude Desktop sessions (and ones nothing says where they run) take no reply: the
+        // island offers "Open in Claude" instead, decided before anything is typed.
+        guard !text.isEmpty, sessions[sessionId]?.replyCapability.offersReply == true else { return }
         guard replyWaiters[sessionId] != nil else {
             // Claude is busy (or its turn ended before the island was listening): hold the reply
             // and hand it over as soon as the turn ends.

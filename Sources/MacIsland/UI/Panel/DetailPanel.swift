@@ -1,7 +1,8 @@
 import SwiftUI
 import IslandCore
 
-/// One session up close: Claude's last message in full and a field to answer it from the island.
+/// One session up close: Claude's last message in full and a field to answer it from the island,
+/// or, for a Claude Desktop session (which takes no reply from here), "Open in Claude".
 struct DetailPanel: View {
     let model: IslandModel
     let session: AgentSession
@@ -17,6 +18,9 @@ struct DetailPanel: View {
     }
 
     private var canSend: Bool { !model.replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Decided up front from where the session runs, never found out after typing.
+    private var capability: ReplyCapability { session.replyCapability }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,7 +41,7 @@ struct DetailPanel: View {
                 .pointingHand()
                 Spacer()
                 Button(action: onFocus) {
-                    Image(systemName: "terminal")
+                    Image(systemName: capability.opensInClaude ? "arrow.up.forward.app" : "terminal")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(model.hoversOpenButton ? Crystal.text : Crystal.secondary)
                         .frame(width: 30, height: 30)
@@ -113,7 +117,7 @@ struct DetailPanel: View {
                             .padding(.top, 8)
                     }
 
-                    if session.canReply, let suggestion = session.suggestion {
+                    if session.takesReplyNow, let suggestion = session.suggestion {
                         SuggestionButton(text: suggestion, onSend: { onReply(suggestion) }) {
                             model.replyDraft = suggestion
                             fieldFocused = true
@@ -121,7 +125,16 @@ struct DetailPanel: View {
                         .padding(.top, 16)
                     }
 
-                    if let queued = session.queuedReply {
+                    if capability.opensInClaude {
+                        // No reply field: Claude Desktop's window can't be checked before typing,
+                        // so the chat opens in the app instead.
+                        CapsuleButton(title: "Open in Claude", background: Crystal.amethyst,
+                                      foreground: Color(hex: 0x170B33), action: onFocus)
+                            .accessibilityHint("Opens this chat in the Claude app")
+                            .padding(.top, 16)
+                    }
+
+                    if capability.offersReply, let queued = session.queuedReply {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(session.status == .working ? "Sends when Claude finishes" : "Waiting for Claude to pick it up")
@@ -153,7 +166,7 @@ struct DetailPanel: View {
                         .padding(.top, 16)
                     }
 
-                    if session.queuedReply == nil {
+                    if capability.offersReply, session.queuedReply == nil {
                         // The system placeholder is near-black on this dark field, so draw our own.
                         TextField("", text: draft, axis: .vertical)
                             .textFieldStyle(.plain)
@@ -190,7 +203,7 @@ struct DetailPanel: View {
                             .padding(.top, 16)
                     }
 
-                    if session.queuedReply == nil {
+                    if capability.offersReply, session.queuedReply == nil {
                         CapsuleButton(
                             title: session.canReply || session.status != .working ? "Send" : "Send when done",
                             background: canSend ? Crystal.amethyst : Crystal.button,
@@ -216,7 +229,7 @@ struct DetailPanel: View {
     /// Where the "open" button takes you.
     private var hostName: String {
         switch session.termProgram {
-        case "claude-desktop": "Claude Desktop"
+        case "claude-desktop": "Claude"
         case "vscode": "the editor"
         default: "the terminal"
         }
