@@ -124,11 +124,11 @@ Recurring scheduled tasks from Claude Desktop (Code tab), Cowork and Claude Code
 <table>
   <tr>
     <td width="50%"><img src="assets/screenshots/feature-pages.png" alt="The Cowork page with page dots and page names under the header"></td>
-    <td width="50%"><img src="assets/screenshots/feature-update.png" alt="Update banner at the top of the session list"></td>
+    <td width="50%"><img src="assets/screenshots/feature-update.png" alt="Update required: the island asks to install the new version"></td>
   </tr>
   <tr>
     <td><b>Pages.</b> All (the tree), Code, Cowork and Jobs. The page name and a short count sit beside the notch; under them, the page dots (amber where something needs you) and the neighbours' names. Click a dot or a name, or swipe with two fingers, to turn the page; turning never folds the island.</td>
-    <td><b>Updates in one click.</b> New releases show up at the top of the list; Update downloads, checks the signature and restarts on the new version.</td>
+    <td><b>Automatic updates.</b> A new release must be installed before the island is usable again. By default it downloads, checks the signature and restarts on the new version by itself; with automatic install off, click <b>Update now</b>.</td>
   </tr>
   <tr>
     <td><img src="assets/screenshots/feature-chats.png" alt="Claude Desktop chats with a Chat badge under No parent: waiting for you, replying, read"></td>
@@ -154,13 +154,13 @@ Also:
 
 ### Settings
 
-**Settings…** (the menu bar icon, ⌘, or opening the app again). Mac Island runs in the background: no Dock icon and not in ⌘-Tab.
+Mac Island runs in the background: no Dock icon and not in ⌘-Tab. Its menu (About, Check for Updates…, Settings…, Connect to Claude Code…, Quit) is under the menu bar icon. Open **Settings…** from there, with ⌘, or by opening the app again. The window opens at a normal size, with tabs at the top, and each tab scrolls.
 
-- **Look:** Crystal or Liquid Glass.
-- **What the island shows:** hide, collapse or show idle sessions; hide Desktop chats idle longer than 1 hour, 8 hours, 24 hours, 3 days or never; how long the purple light stays on; plan limits; cost.
-- **Claude jobs:** open job reports automatically; show upcoming jobs, and whether they start expanded; show recent runs and how many; a switch per source (Claude Desktop scheduled tasks, Cowork scheduled tasks, Claude Code crons).
-- **More Claude work:** background agent jobs in the tree; Cowork sessions; Claude Desktop chats.
-- **Claude Code:** find sessions the hooks missed; reconnect hooks. Plus open at login and updates.
+- **General:** Crystal or Liquid Glass; open at login.
+- **Island:** hide, collapse or show idle sessions; hide Desktop chats idle longer than 1 hour, 8 hours, 24 hours, 3 days or never; how long the purple light stays on; plan limits; cost.
+- **Sessions:** find sessions the hooks missed; reconnect hooks; background agent jobs in the tree; Cowork sessions; Claude Desktop chats.
+- **Jobs:** open job reports automatically; show upcoming jobs, and whether they start expanded; show recent runs and how many; a switch per source (Claude Desktop scheduled tasks, Cowork scheduled tasks, Claude Code crons).
+- **About:** the version; install updates automatically; Check for Updates….
 
 <details>
 <summary>The Settings window</summary>
@@ -185,7 +185,7 @@ curl -fsSL https://raw.githubusercontent.com/fufic123/mac-island/main/scripts/in
 
 On first launch Mac Island asks to connect to Claude Code. It adds hooks to `~/.claude/settings.json` (a backup is saved next to it) and starts itself at login. Sessions started after that show up in the island.
 
-**Updates.** Mac Island checks GitHub for a new release every few hours (or now, from the app menu's **Check for Updates…**). When one is out, the session list offers it: click **Update** and the island downloads it, checks it is signed by the same developer, and restarts on the new version. Your hooks, settings and permissions stay. Versions before 0.3.16 can't update themselves; install once more with either option above.
+**Updates.** Mac Island checks GitHub for a new release every 6 hours (or now, from the menu bar icon's **Check for Updates…**). Updates are mandatory: when one is out, the island shows **Update required** instead of the sessions until it is installed. It downloads the release, checks it is this app signed by the same certificate, and restarts on the new version; your hooks, settings and permissions stay. With **Automatically install updates** off (Settings → About), it waits for you to click **Update now**. If an update fails, **Download manually** opens the release page. Versions 0.3.23 and older don't update to this scheme by themselves; install 0.3.24 once more with either option above.
 
 Requires a MacBook with a notch, macOS 14 or later, and `jq` (built into macOS 15 and later; `brew install jq` on 14).
 
