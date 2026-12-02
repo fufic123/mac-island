@@ -14,18 +14,19 @@ MainActor.assumeIsolated {
         exit(ListDump.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1])))
     }
     // Only one island: if another copy is already running (say, one started at login and
-    // one from /Applications), bring that one forward and quit this one.
+    // one from /Applications), have that one show Settings and quit this one.
     let me = ProcessInfo.processInfo.processIdentifier
     if let id = Bundle.main.bundleIdentifier,
-       let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-           .first(where: { $0.processIdentifier != me }) {
-        other.activate()
+       NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me }) {
+        DistributedNotificationCenter.default().postNotificationName(AppDelegate.openSettingsNotification,
+                                                                     object: nil, deliverImmediately: true)
         exit(0)
     }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    // A regular app: shown running in the Dock, with an app menu.
-    app.setActivationPolicy(.regular)
+    // A background app, like a menu bar app: no Dock icon and not in ⌘-Tab, even while Settings
+    // is open. The menu bar icon opens Settings.
+    app.setActivationPolicy(AppPresence.policy(settingsOpen: false).activationPolicy)
     app.run()
 }

@@ -154,7 +154,7 @@ Also:
 
 ### Settings
 
-**Settings…** (⌘, or the Dock icon's menu):
+**Settings…** (the menu bar icon, ⌘, or opening the app again). Mac Island runs in the background: no Dock icon and not in ⌘-Tab.
 
 - **Look:** Crystal or Liquid Glass.
 - **What the island shows:** hide, collapse or show idle sessions; hide Desktop chats idle longer than 1 hour, 8 hours, 24 hours, 3 days or never; how long the purple light stays on; plan limits; cost.
