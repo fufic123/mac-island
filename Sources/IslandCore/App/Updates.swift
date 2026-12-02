@@ -127,7 +127,9 @@ public struct ReleaseInfo: Equatable, Sendable {
     }
 }
 
-/// Whether the island may be used, given what's installed and what's out.
+/// Whether the island may be used, given what's installed and what's out. The island is held
+/// only while the update can install itself; once it can't (any failure: permissions, signature,
+/// translocation, network), it's a banner with the download link and the island keeps working.
 public enum UpdateGate: Equatable, Sendable {
     /// Up to date (or nothing known newer): the island works as usual.
     case open
@@ -135,21 +137,34 @@ public enum UpdateGate: Equatable, Sendable {
     case required(version: String)
     /// Downloading and swapping in the new version.
     case installing(version: String)
-    /// Installing failed; offer "Update now" again and the manual download.
-    case failed(version: String, message: String)
+    /// A newer version is out but can't be installed from here: the island stays usable and
+    /// shows "Update available" with a link to download it by hand.
+    case available(version: String)
 
+    /// `error`: why installing failed or can't be tried (the reason is only logged).
     public static func decide(current: String, latest: String?, isInstalling: Bool, error: String?) -> UpdateGate {
         guard let latest, SemanticVersion.isNewer(latest, than: current) else { return .open }
         if isInstalling { return .installing(version: latest) }
-        if let error { return .failed(version: latest, message: error) }
+        if error != nil { return .available(version: latest) }
         return .required(version: latest)
     }
 
-    /// The session lists, peeks and panels are hidden behind the update.
-    public var blocksIsland: Bool { self != .open }
+    /// The session lists, peeks and panels are hidden behind the update only while it can install.
+    public var blocksIsland: Bool {
+        switch self {
+        case .required, .installing: true
+        case .open, .available: false
+        }
+    }
+
+    /// The non-blocking "Update available → Download" banner is shown.
+    public var offersDownload: Bool {
+        if case .available = self { return true }
+        return false
+    }
 
     /// Install by itself only from `.required`: never twice at once, and a failure waits for
-    /// "Update now" or the next scheduled check rather than retrying in a loop.
+    /// the next release rather than retrying in a loop.
     public func shouldAutoInstall(enabled: Bool) -> Bool {
         if case .required = self { return enabled }
         return false
@@ -171,6 +186,17 @@ public enum UpdatePolicy {
         if let value = environment[disableVariable], !value.isEmpty, value != "0" { return .disabledByEnvironment }
         // `swift run` runs a bare executable from .build: there's no app to replace.
         if !bundlePath.hasSuffix(".app") && !bundlePath.hasSuffix(".app/") { return .notBundled }
+        return nil
+    }
+
+    /// Why the running app can't update itself, checked before anything is downloaded: nil when
+    /// it can. `bundleWritable` is false when the app belongs to another user or root (say, it was
+    /// copied in by an administrator), which a rename out of the folder needs.
+    public static func cannotInstall(signature: UpdateSecurity.SignatureDecision, bundlePath: String,
+                                     parentWritable: Bool, bundleWritable: Bool) -> String? {
+        if case .refuse(let reason) = signature { return reason }
+        if let blocker = installBlocker(bundlePath: bundlePath, parentWritable: parentWritable) { return blocker }
+        if !bundleWritable { return "\((bundlePath as NSString).lastPathComponent) belongs to another user." }
         return nil
     }
 

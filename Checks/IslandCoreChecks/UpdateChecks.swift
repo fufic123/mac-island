@@ -51,7 +51,12 @@ func runUpdateChecks() {
     let installing = UpdateGate.decide(current: "0.3.23", latest: "0.3.24", isInstalling: true, error: "old")
     check(installing == .installing(version: "0.3.24") && installing.blocksIsland, "installing still blocks the island")
     let failed = UpdateGate.decide(current: "0.3.23", latest: "0.3.24", isInstalling: false, error: "offline")
-    check(failed == .failed(version: "0.3.24", message: "offline") && failed.blocksIsland, "a failed install keeps the island blocked")
+    check(failed == .available(version: "0.3.24") && !failed.blocksIsland && failed.offersDownload,
+          "a failed install turns into the download banner and the island stays usable")
+    check(!required.offersDownload && !installing.offersDownload && !UpdateGate.open.offersDownload
+          && !UpdateGate.open.blocksIsland, "the banner is only for an update that can't install")
+    check(UpdateGate.decide(current: "0.3.24", latest: "0.3.24", isInstalling: false, error: "x") == .open,
+          "an error about a release already installed shows nothing")
     check(required.shouldAutoInstall(enabled: true) && !required.shouldAutoInstall(enabled: false),
           "it installs by itself only with automatic updates on")
     check(!installing.shouldAutoInstall(enabled: true) && !failed.shouldAutoInstall(enabled: true)
@@ -74,6 +79,23 @@ func runUpdateChecks() {
     check(UpdatePolicy.installBlocker(bundlePath: app, parentWritable: false)?.contains("/Applications") == true,
           "no write permission is reported with the folder")
     check(UpdatePolicy.installBlocker(bundlePath: app, parentWritable: true) == nil, "a writable install can be replaced")
+
+    // Checked before downloading: anything that can't install here only offers the download.
+    let pinnedDecision = UpdateSecurity.SignatureDecision.verify(requirements: [UpdateSecurity.pinnedRequirement])
+    check(UpdatePolicy.cannotInstall(signature: pinnedDecision, bundlePath: app, parentWritable: true, bundleWritable: true) == nil,
+          "a signed copy this user owns in a writable folder installs by itself")
+    check(UpdatePolicy.cannotInstall(signature: pinnedDecision, bundlePath: app, parentWritable: false, bundleWritable: true) != nil,
+          "an Applications folder this user can't write (not an admin) can't install")
+    check(UpdatePolicy.cannotInstall(signature: pinnedDecision, bundlePath: app, parentWritable: true, bundleWritable: false) != nil,
+          "an app owned by root or another user can't install")
+    check(UpdatePolicy.cannotInstall(signature: .refuse(reason: "ad-hoc"), bundlePath: app, parentWritable: true, bundleWritable: true) == "ad-hoc",
+          "a signature that can't verify updates can't install")
+    check(UpdatePolicy.cannotInstall(signature: pinnedDecision, bundlePath: "/private/var/folders/x/AppTranslocation/A/d/MacIsland.app",
+                                     parentWritable: true, bundleWritable: true) != nil, "a translocated copy can't install")
+    for reason in ["ad-hoc", "no write access", "translocated"] {
+        check(!UpdateGate.decide(current: "0.3.26", latest: "0.3.27", isInstalling: false, error: reason).blocksIsland,
+              "can't install (\(reason)): the island isn't blocked")
+    }
 
     // MARK: Where updates may come from
     let url = { (s: String) in URL(string: s) }
@@ -122,8 +144,8 @@ func runUpdateChecks() {
           "a missing designated requirement refuses")
     if case .refuse(let reason) = UpdateSecurity.signatureDecision(for: .adHoc) {
         let gate = UpdateGate.decide(current: "0.3.23", latest: "0.3.24", isInstalling: false, error: reason)
-        check(gate == .failed(version: "0.3.24", message: reason) && gate.blocksIsland,
-              "a refused install shows Update failed and keeps the gate")
+        check(gate == .available(version: "0.3.24") && !gate.blocksIsland,
+              "a refused install offers the download without holding the island")
     }
 
     // MARK: Install order

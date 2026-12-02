@@ -619,10 +619,9 @@ final class IslandModel {
     var stateGem: Gem {
         // Without hooks nothing else the island shows is current.
         switch updateGate {
-        case .open: break
+        case .open, .available: break
         case .required: return .amber
         case .installing: return .emerald
-        case .failed: return .ruby
         }
         if onboarding == .disconnected { return .ruby }
         if store.needsAttention { return .amber }

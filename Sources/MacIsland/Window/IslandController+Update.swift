@@ -38,7 +38,9 @@ extension IslandController {
                 succeeded = true
                 if model.update != update {
                     model.update = update
-                    model.updateError = nil
+                    // Can't install here: offer the download instead of holding the island.
+                    model.updateError = update == nil ? nil : Updater.cannotInstallReason()
+                    if let reason = model.updateError { log.error("Update can't install by itself: \(reason, privacy: .public)") }
                 }
                 if manual && update == nil { alert("Mac Island \(Updater.currentVersion) is the latest version.") }
                 if update != nil {
@@ -54,7 +56,8 @@ extension IslandController {
     }
 
     private func installUpdate() {
-        guard let update = model.update, !model.isUpdating, Updater.skipReason == nil else { return }
+        guard let update = model.update, !model.isUpdating, Updater.skipReason == nil,
+              model.updateError == nil else { return }
         model.isUpdating = true
         model.updateError = nil
         Task {

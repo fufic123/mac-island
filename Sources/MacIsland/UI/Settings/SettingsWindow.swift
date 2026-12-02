@@ -210,8 +210,8 @@ struct SettingsView: View {
             LabeledContent("Version", value: version)
             toggleRow("Automatically install updates",
                       Binding(get: { prefs.autoInstallUpdates }, set: { prefs.autoInstallUpdates = $0 }))
-            note("A new version must be installed before the island can be used again. Off, the island waits for you to click Update now.")
-            if let model, let update = model.update, model.updateGate.blocksIsland {
+            note("A new version must be installed before the island can be used again. Off, the island waits for you to click Update now. If it can't install here, the island stays usable and offers the download.")
+            if let model, let update = model.update, model.updateGate != .open {
                 updateStatus(model: model, update: update)
             }
             Button("Check for Updates…", action: onCheckForUpdates)
@@ -225,18 +225,13 @@ struct SettingsView: View {
         LabeledContent("Mac Island \(update.version)") {
             if case .installing = gate {
                 Text("Updating…").foregroundStyle(.secondary)
+            } else if gate.offersDownload {
+                Link("Download", destination: update.pageURL)
+                    .settingsPointer()
             } else {
                 Button("Update now") { model.installUpdate?() }
                     .settingsPointer()
             }
-        }
-        if case .failed(_, let message) = gate {
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.red)
-            Link("Download manually", destination: update.pageURL)
-                .font(.caption)
-                .settingsPointer()
         }
     }
 

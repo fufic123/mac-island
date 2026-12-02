@@ -14,7 +14,7 @@ trap 'hdiutil detach "/Volumes/$VOL" -quiet 2>/dev/null || true; rm -rf "$tmp"' 
 
 stage="$tmp/stage"
 mkdir -p "$stage/.background"
-ditto "$APP" "$stage/MacIsland.app"
+ditto --noacl --noqtn "$APP" "$stage/MacIsland.app"
 ln -s /Applications "$stage/Applications"
 swift scripts/make-dmg-background.swift "$tmp/bg.png" 1
 swift scripts/make-dmg-background.swift "$tmp/bg@2x.png" 2
@@ -50,10 +50,14 @@ then
   echo "Couldn't style the DMG window (Finder automation not allowed); it still installs fine." >&2
 fi
 
+# Finder's bookkeeping from the styling pass; not part of what gets installed.
+rm -rf "/Volumes/$VOL/.fseventsd" "/Volumes/$VOL/.Trashes"
 sync
 hdiutil detach -quiet "/Volumes/$VOL"
 rm -f "$DMG"
 hdiutil convert -quiet "$tmp/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+
+./scripts/check-bundle.sh --dmg "$DMG"
 
 # Left unsigned on purpose: a DMG signed with a self-signed identity is assessed by Gatekeeper
 # and refused before it even mounts, while an unsigned one opens and the app inside gets the

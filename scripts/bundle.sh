@@ -44,9 +44,17 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Plain permissions and no extended attributes or ACLs, so copying the app (Finder drag from the
+# DMG, the updater, replacing an older copy) never needs anyone else's rights. Checked by
+# scripts/check-bundle.sh.
+xattr -cr "$APP"
+chmod -R -N "$APP" 2>/dev/null || true
+chmod -R u+rwX,go+rX,go-w,-s,-t "$APP"
+
 # A stable identity (scripts/make-signing-identity.sh) keeps granted permissions across rebuilds;
 # an ad-hoc signature changes with every build, so macOS treats each build as a new app.
 IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/MacIsland Local Signing/ {print $2; exit}')
 codesign --force --sign "${IDENTITY:--}" "$APP" >/dev/null
 [ -n "$IDENTITY" ] || echo "Signed ad-hoc; run scripts/make-signing-identity.sh once so permissions survive rebuilds."
+./scripts/check-bundle.sh "$APP"
 echo "Built $APP"

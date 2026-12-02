@@ -43,6 +43,7 @@ enum Updater {
         guard UpdateStep.isSafe(UpdateStep.plan) else { throw UpdateError("The update steps are out of order; not installing.") }
         // Before downloading anything: a build that can't vouch for its own signature can't
         // verify the update's either.
+        if let reason = cannotInstallReason() { throw UpdateError(reason) }
         let requirements: [String]
         switch UpdateSecurity.signatureDecision(for: runningSignature()) {
         case .refuse(let reason): throw UpdateError(reason)
@@ -51,11 +52,6 @@ enum Updater {
         let fm = FileManager.default
         let target = Bundle.main.bundleURL.standardizedFileURL
         let parent = target.deletingLastPathComponent()
-        if let blocker = UpdatePolicy.installBlocker(bundlePath: target.path,
-                                                     parentWritable: fm.isWritableFile(atPath: parent.path)
-                                                         && fm.isWritableFile(atPath: target.path)) {
-            throw UpdateError(blocker)
-        }
 
         let work = fm.temporaryDirectory.appendingPathComponent("MacIslandUpdate-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -121,6 +117,19 @@ enum Updater {
         }
         log.info("Installed \(update.version, privacy: .public); quitting to relaunch")
         await MainActor.run { NSApp.terminate(nil) }
+    }
+
+    /// Why this copy can't update itself (signature, translocation, a folder or bundle this user
+    /// can't write), or nil when it can. Checked before downloading; then the island only offers
+    /// the download instead of holding the user behind an update that can't install.
+    static func cannotInstallReason() -> String? {
+        let fm = FileManager.default
+        let target = Bundle.main.bundleURL.standardizedFileURL
+        let parent = target.deletingLastPathComponent()
+        return UpdatePolicy.cannotInstall(signature: UpdateSecurity.signatureDecision(for: runningSignature()),
+                                          bundlePath: target.path,
+                                          parentWritable: fm.isWritableFile(atPath: parent.path),
+                                          bundleWritable: fm.isWritableFile(atPath: target.path))
     }
 
     /// Downloads the zip, refusing any URL or redirect off the allowed GitHub hosts.

@@ -177,6 +177,8 @@ Mac Island runs in the background: no Dock icon and not in ⌘-Tab. Its menu (Ab
 
 Open `MacIsland.dmg` and drag Mac Island to Applications. The app isn't notarized, so the first launch shows "MacIsland Not Opened": click **Done** (not Move to Trash), open **System Settings → Privacy & Security** and click **Open Anyway**. That's needed once.
 
+If Finder stops the drag with "an unexpected error occurred (error code -60008)", macOS couldn't get permission to write to Applications: your account isn't an administrator there, or an older Mac Island in Applications belongs to another account. Quit Mac Island, delete the old copy from Applications (or ask an administrator to), and drag again; or drag it to the Applications folder in your home folder instead.
+
 **Option 2, one command.** Paste this into Terminal. It downloads the latest release to `/Applications` and opens it, without the Gatekeeper warning:
 
 ```sh
@@ -185,7 +187,7 @@ curl -fsSL https://raw.githubusercontent.com/fufic123/mac-island/main/scripts/in
 
 On first launch Mac Island asks to connect to Claude Code. It adds hooks to `~/.claude/settings.json` (a backup is saved next to it) and starts itself at login. Sessions started after that show up in the island.
 
-**Updates.** Mac Island checks GitHub for a new release every 6 hours (or now, from the menu bar icon's **Check for Updates…**). Updates are mandatory: when one is out, the island shows **Update required** instead of the sessions until it is installed. It downloads the release, checks it is this app signed by the same certificate, and restarts on the new version; your hooks, settings and permissions stay. With **Automatically install updates** off (Settings → About), it waits for you to click **Update now**. If an update fails, **Download manually** opens the release page. Versions 0.3.23 and older don't update to this scheme by themselves; install 0.3.24 once more with either option above.
+**Updates.** Mac Island checks GitHub for a new release every 6 hours (or now, from the menu bar icon's **Check for Updates…**). When one is out and can install itself, the island shows **Update required** instead of the sessions until it is installed. It downloads the release, checks it is this app signed by the same certificate, and restarts on the new version; your hooks, settings and permissions stay. With **Automatically install updates** off (Settings → About), it waits for you to click **Update now**. If an update can't install on your Mac (no write access, signature, network), the island stays usable and shows **Update available** with a **Download** link to the release page. Versions 0.3.23 and older don't update to this scheme by themselves; install 0.3.24 once more with either option above.
 
 Requires a MacBook with a notch, macOS 14 or later, and `jq` (built into macOS 15 and later; `brew install jq` on 14).
 

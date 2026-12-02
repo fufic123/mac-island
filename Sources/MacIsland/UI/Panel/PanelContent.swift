@@ -12,6 +12,12 @@ struct PanelContent: View {
         if model.updateGate.blocksIsland {
             // A required update holds the island until it's installed.
             UpdatePanel(model: model)
+        } else if model.updateGate.offersDownload {
+            // An update that can't install itself: a banner, and the island keeps working.
+            VStack(spacing: 0) {
+                onboardingOrSessions
+                UpdateBanner(model: model)
+            }
         } else {
             onboardingOrSessions
         }
