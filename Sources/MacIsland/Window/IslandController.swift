@@ -16,6 +16,8 @@ final class IslandController {
     private var demoTimers: [Timer] = []
     private var pruneTimer: Timer?
     private var interruptTimer: Timer?
+    /// The next update check (see IslandController+Update).
+    var updateTimer: Timer?
     /// Set after an action closed the island under the cursor; cleared when the cursor leaves.
     private var holdClosedUntilExit = false
     /// Opening a session from a long list shrinks the island out from under the cursor. Until the

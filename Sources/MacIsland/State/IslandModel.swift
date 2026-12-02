@@ -285,12 +285,18 @@ final class IslandModel {
     /// Its tooltip, shown after the usual macOS hover delay.
     var showsOpenHint = false
     /// First-run step shown in the island, if any.
-    /// A newer release, offered at the top of the session list.
-    var update: AvailableUpdate?
+    /// A newer release. While it isn't installed the island shows only the update (see updateGate).
+    var update: ReleaseInfo?
     var isUpdating = false
     var updateError: String?
+    /// This app's version; the renderer sets its own.
+    var currentVersion = Updater.currentVersion
     /// Set by the controller: downloads and installs `update`.
     @ObservationIgnored var installUpdate: (() -> Void)?
+    /// Whether the island is usable, or held behind a required update.
+    var updateGate: UpdateGate {
+        UpdateGate.decide(current: currentVersion, latest: update?.version, isInstalling: isUpdating, error: updateError)
+    }
     var onboarding: OnboardingStep?
     /// Installing the hooks is in progress.
     var isConnecting = false
@@ -403,7 +409,8 @@ final class IslandModel {
 
     var mode: Mode {
         if isExpanded { return .panel }
-        return peek == nil ? .compact : .peek
+        // No peeks while an update is required: the island is held to the update.
+        return peek == nil || updateGate.blocksIsland ? .compact : .peek
     }
 
     var hasSessions: Bool { !store.listed.isEmpty }
@@ -415,7 +422,7 @@ final class IslandModel {
     }
 
     /// The collapsed island shows beside the notch when there are sessions or jobs, or a lost connection.
-    var showsBar: Bool { hasSessions || jobsBadge.count > 0 || onboarding == .disconnected }
+    var showsBar: Bool { hasSessions || jobsBadge.count > 0 || onboarding == .disconnected || updateGate.blocksIsland }
 
     /// With nothing to show the island hides inside the notch. Collapsed, it always has room for
     /// the jobs clock on the left, mirrored by empty room on the right so the badges stay
@@ -596,6 +603,12 @@ final class IslandModel {
     /// waits, emerald while anyone works, amethyst for a few minutes after a finish, then dark.
     var stateGem: Gem {
         // Without hooks nothing else the island shows is current.
+        switch updateGate {
+        case .open: break
+        case .required: return .amber
+        case .installing: return .emerald
+        case .failed: return .ruby
+        }
         if onboarding == .disconnected { return .ruby }
         if store.needsAttention { return .amber }
         if store.isAnyWorking { return .emerald }

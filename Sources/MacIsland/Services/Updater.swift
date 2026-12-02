@@ -1,130 +1,167 @@
 import AppKit
+import IslandCore
 import Security
 import os
 
 private let log = Logger(subsystem: "com.fufic123.macisland", category: "update")
 
-/// A newer release on GitHub.
-struct AvailableUpdate: Equatable, Sendable {
-    let version: String
-    let notes: String
-    let zipURL: URL
-}
-
-/// Updates the app from the GitHub releases: finds a newer release, downloads its zip, checks
-/// that the new app is signed by the same certificate as this one, then swaps it in and relaunches.
-/// The swap runs in a small shell script after the app quits, so nothing is replaced while it runs.
+/// Updates the app from the GitHub releases: finds a newer release, downloads its zip, checks the
+/// app inside (bundle id, version, signature), swaps it in place of the running bundle, then
+/// relaunches it from a small detached shell and quits.
 enum Updater {
-    static let latestRelease = URL(string: "https://api.github.com/repos/fufic123/mac-island/releases/latest")!
-
     static var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
+    /// Why this process never updates (demo, screenshots, MAC_ISLAND_NO_UPDATE, `swift run`), or nil.
+    static var skipReason: UpdatePolicy.Skip? {
+        UpdatePolicy.skipReason(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
+                                bundlePath: Bundle.main.bundleURL.path)
+    }
+
     /// The latest release if it is newer than this app, nil if not.
-    static func check() async throws -> AvailableUpdate? {
-        var request = URLRequest(url: latestRelease)
+    static func check() async throws -> ReleaseInfo? {
+        var request = URLRequest(url: ReleaseInfo.latestAPI)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("MacIsland/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("GitHub didn't answer.") }
-        let release = try JSONDecoder().decode(Release.self, from: data)
-        let version = release.tagName.hasPrefix("v") ? String(release.tagName.dropFirst()) : release.tagName
-        guard isNewer(version, than: currentVersion),
-              let zip = release.assets.first(where: { $0.name == "MacIsland.zip" }),
-              zip.browserDownloadUrl.scheme == "https"
-        else { return nil }
-        return AvailableUpdate(version: version, notes: release.body ?? "", zipURL: zip.browserDownloadUrl)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw UpdateError("GitHub answered \(status).") }
+        guard let release = ReleaseInfo.parse(data) else { throw UpdateError("The latest release has no MacIsland.zip.") }
+        return SemanticVersion.isNewer(release.version, than: currentVersion) ? release : nil
     }
 
-    /// Numeric comparison of dotted versions: 0.3.10 is newer than 0.3.9.
-    static func isNewer(_ a: String, than b: String) -> Bool {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }
-        let y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l > r }
+    /// Downloads, verifies and swaps in the update, then relaunches. Returns only on failure,
+    /// leaving the installed app as it was.
+    static func install(_ update: ReleaseInfo) async throws {
+        if let skip = skipReason { throw UpdateError("Updates are off in this build (\(skip)).") }
+        let fm = FileManager.default
+        let target = Bundle.main.bundleURL.standardizedFileURL
+        let parent = target.deletingLastPathComponent()
+        if let blocker = UpdatePolicy.installBlocker(bundlePath: target.path,
+                                                     parentWritable: fm.isWritableFile(atPath: parent.path)
+                                                         && fm.isWritableFile(atPath: target.path)) {
+            throw UpdateError(blocker)
         }
-        return false
-    }
 
-    /// Downloads and verifies the update, then quits so the swap script can replace the app.
-    /// Returns only on failure.
-    static func install(_ update: AvailableUpdate) async throws {
-        let target = Bundle.main.bundleURL
-        guard FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path) else {
-            throw UpdateError("Can't write to \(target.deletingLastPathComponent().path).")
+        let work = fm.temporaryDirectory.appendingPathComponent("MacIslandUpdate-\(UUID().uuidString)")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let zip = work.appendingPathComponent(ReleaseInfo.zipAssetName)
+        do {
+            let (download, response) = try await URLSession.shared.download(from: update.zipURL)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { throw UpdateError("The download failed (HTTP \(status)).") }
+            try fm.moveItem(at: download, to: zip)
+        } catch let error as UpdateError {
+            throw error
+        } catch {
+            throw UpdateError("The download failed: \(error.localizedDescription)")
         }
-        let work = FileManager.default.temporaryDirectory.appendingPathComponent("MacIslandUpdate-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let unpacked = work.appendingPathComponent("unpacked")
+        try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], "Couldn't unzip the download.")
+        let newApp = unpacked.appendingPathComponent("MacIsland.app")
+        guard fm.fileExists(atPath: newApp.appendingPathComponent("Contents/Info.plist").path),
+              let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
+        else { throw UpdateError("The download has no app in it.") }
+        let identifier = info["CFBundleIdentifier"] as? String
+        guard identifier == Bundle.main.bundleIdentifier else {
+            throw UpdateError("The download is \(identifier ?? "another app"), not Mac Island.")
+        }
+        let version = info["CFBundleShortVersionString"] as? String
+        guard let version, SemanticVersion(version) == SemanticVersion(update.version) else {
+            throw UpdateError("The download is version \(version ?? "?"), not \(update.version).")
+        }
+        // Downloaded files are quarantined; a quarantined, self-signed app would be stopped by
+        // Gatekeeper when it's opened again.
+        try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path], "")
+        try verifySignature(newApp)
 
-        let (download, _) = try await URLSession.shared.download(from: update.zipURL)
-        let zip = work.appendingPathComponent("MacIsland.zip")
-        try FileManager.default.moveItem(at: download, to: zip)
-        try run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path])
-        let newApp = work.appendingPathComponent("MacIsland.app")
-        guard FileManager.default.fileExists(atPath: newApp.path) else { throw UpdateError("The download has no app in it.") }
+        // Stage next to the installed app (same volume), so the swap is two renames.
+        let staged = parent.appendingPathComponent(".MacIsland-\(UUID().uuidString).app")
+        let old = parent.appendingPathComponent(".MacIsland-old-\(UUID().uuidString).app")
+        do {
+            try run("/usr/bin/ditto", [newApp.path, staged.path], "Couldn't copy the new app next to the old one.")
+            try fm.moveItem(at: target, to: old)
+            do {
+                try fm.moveItem(at: staged, to: target)
+            } catch {
+                try? fm.moveItem(at: old, to: target)
+                throw UpdateError("Couldn't put the new app in place: \(error.localizedDescription)")
+            }
+        } catch {
+            try? fm.removeItem(at: staged)
+            throw (error as? UpdateError) ?? UpdateError(error.localizedDescription)
+        }
 
-        let version = Bundle(url: newApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        guard version == update.version else { throw UpdateError("The download is version \(version ?? "?"), not \(update.version).") }
-        try verifySameSigner(newApp)
-
-        // Waits for this process to quit, swaps the app in and starts it again.
+        // Waits for this process to quit (only one island runs at a time), opens the new app and
+        // removes the old one. Detached, so it outlives us.
         let script = """
-        while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-        rm -rf "$3.old"
-        if mv "$3" "$3.old"; then
-          if ditto "$2" "$3"; then rm -rf "$3.old"; else rm -rf "$3"; mv "$3.old" "$3"; fi
-        fi
-        xattr -dr com.apple.quarantine "$3" 2>/dev/null
-        open "$3"
-        rm -rf "$4"
+        for _ in $(seq 1 50); do kill -0 "$1" 2>/dev/null || break; sleep 0.2; done
+        sleep 1
+        open "$2"
+        rm -rf "$3"
         """
-        let swap = Process()
-        swap.executableURL = URL(fileURLWithPath: "/bin/bash")
-        swap.arguments = ["-c", script, "swap", String(ProcessInfo.processInfo.processIdentifier),
-                          newApp.path, target.path, work.path]
-        try swap.run()
-        log.info("Installing \(update.version, privacy: .public); quitting for the swap")
+        let relaunch = Process()
+        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relaunch.arguments = ["-c", script, "relaunch", String(ProcessInfo.processInfo.processIdentifier),
+                              target.path, old.path]
+        relaunch.standardInput = FileHandle.nullDevice
+        relaunch.standardOutput = FileHandle.nullDevice
+        relaunch.standardError = FileHandle.nullDevice
+        do {
+            try relaunch.run()
+        } catch {
+            // The new app is in place; it starts at next login or when opened.
+            log.error("Couldn't start the relaunch: \(error.localizedDescription, privacy: .public)")
+        }
+        log.info("Installed \(update.version, privacy: .public); quitting to relaunch")
         await MainActor.run { NSApp.terminate(nil) }
     }
 
-    /// The new app must be validly signed and meet this app's designated requirement (same bundle
-    /// id and same signing certificate), so a tampered or foreign download is never installed.
-    private static func verifySameSigner(_ app: URL) throws {
-        var me: SecStaticCode?
-        var requirement: SecRequirement?
+    /// The new app must be validly signed. When this app is signed with a certificate (the release
+    /// identity), the new one must meet this app's designated requirement too: same bundle id and
+    /// same certificate. An ad-hoc signed app has no certificate to match, so only validity counts.
+    private static func verifySignature(_ app: URL) throws {
         var newCode: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &me) == errSecSuccess, let me,
-              SecCodeCopyDesignatedRequirement(me, [], &requirement) == errSecSuccess,
-              SecStaticCodeCreateWithPath(app as CFURL, [], &newCode) == errSecSuccess, let newCode
-        else { throw UpdateError("Couldn't read the app's signature.") }
-        let status = SecStaticCodeCheckValidity(newCode, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), requirement)
-        guard status == errSecSuccess else {
-            throw UpdateError("The update isn't signed like this app (\(status)); not installing it.")
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &newCode) == errSecSuccess, let newCode else {
+            throw UpdateError("Couldn't read the update's signature.")
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures)
+        var requirement: SecRequirement?
+        var me: SecStaticCode?
+        if SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &me) == errSecSuccess, let me,
+           !isAdHoc(me), SecCodeCopyDesignatedRequirement(me, [], &requirement) == errSecSuccess {
+            let status = SecStaticCodeCheckValidity(newCode, flags, requirement)
+            guard status == errSecSuccess else {
+                throw UpdateError("The update isn't signed like this app (\(status)); not installing it.")
+            }
+        } else {
+            let status = SecStaticCodeCheckValidity(newCode, flags, nil)
+            guard status == errSecSuccess else { throw UpdateError("The update's signature is invalid (\(status)).") }
         }
     }
 
-    private static func run(_ tool: String, _ arguments: [String]) throws {
+    private static func isAdHoc(_ code: SecStaticCode) -> Bool {
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any]
+        else { return true }
+        let flags = (dict[kSecCodeInfoFlags as String] as? UInt32) ?? 0
+        return flags & SecCodeSignatureFlags.adhoc.rawValue != 0 || dict[kSecCodeInfoCertificates as String] == nil
+    }
+
+    private static func run(_ tool: String, _ arguments: [String], _ failure: String) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw UpdateError("\(tool) failed.") }
-    }
-
-    private struct Release: Decodable {
-        let tagName: String
-        let body: String?
-        let assets: [Asset]
-        enum CodingKeys: String, CodingKey { case tagName = "tag_name", body, assets }
-    }
-
-    private struct Asset: Decodable {
-        let name: String
-        let browserDownloadUrl: URL
-        enum CodingKeys: String, CodingKey { case name, browserDownloadUrl = "browser_download_url" }
+        guard process.terminationStatus == 0 else { throw UpdateError(failure.isEmpty ? "\(tool) failed." : failure) }
     }
 }
 

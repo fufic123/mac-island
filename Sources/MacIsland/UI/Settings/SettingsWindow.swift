@@ -9,11 +9,14 @@ final class SettingsWindowController {
     private var window: NSWindow?
     var onReconnect: () -> Void = {}
     var onCheckForUpdates: () -> Void = {}
+    /// The island's model, for the update's state and "Update now".
+    var model: IslandModel?
 
     func show() {
         if window == nil {
             let view = SettingsView(
                 prefs: Preferences.shared,
+                model: model,
                 onReconnect: { [weak self] in self?.onReconnect() },
                 onCheckForUpdates: { [weak self] in self?.onCheckForUpdates() }
             )
@@ -47,6 +50,7 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     let prefs: Preferences
+    var model: IslandModel? = nil
     let onReconnect: () -> Void
     let onCheckForUpdates: () -> Void
 
@@ -170,6 +174,14 @@ struct SettingsView: View {
 
             Section("Updates") {
                 LabeledContent("Version", value: version)
+                Toggle("Automatically install updates",
+                       isOn: Binding(get: { prefs.autoInstallUpdates }, set: { prefs.autoInstallUpdates = $0 }))
+                Text("A new version must be installed before the island can be used again. Off, the island waits for you to click Update now.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let model, let update = model.update, model.updateGate.blocksIsland {
+                    updateStatus(model: model, update: update)
+                }
                 Button("Check for Updates…", action: onCheckForUpdates)
             }
         }
@@ -177,5 +189,24 @@ struct SettingsView: View {
         // A grouped form scrolls itself; it fills whatever size the window is.
         .frame(minWidth: SettingsWindowLayout.minimumSize.width, maxWidth: .infinity,
                minHeight: SettingsWindowLayout.minimumSize.height, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func updateStatus(model: IslandModel, update: ReleaseInfo) -> some View {
+        let gate = model.updateGate
+        LabeledContent("Mac Island \(update.version)") {
+            if case .installing = gate {
+                Text("Updating…").foregroundStyle(.secondary)
+            } else {
+                Button("Update now") { model.installUpdate?() }
+            }
+        }
+        if case .failed(_, let message) = gate {
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.red)
+            Link("Download manually", destination: update.pageURL)
+                .font(.caption)
+        }
     }
 }

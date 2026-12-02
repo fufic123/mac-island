@@ -1,0 +1,22 @@
+{
+  "url": "https://api.github.com/repos/fufic123/mac-island/releases/1",
+  "html_url": "https://github.com/fufic123/mac-island/releases/tag/v0.3.24",
+  "id": 1,
+  "tag_name": "v0.3.24",
+  "name": "Mac Island v0.3.24",
+  "draft": false,
+  "prerelease": false,
+  "body": "## What's Changed\n* fix(sessions): stop loading after esc interrupt",
+  "assets": [
+    {
+      "name": "MacIsland.dmg",
+      "content_type": "application/x-apple-diskimage",
+      "browser_download_url": "https://github.com/fufic123/mac-island/releases/download/v0.3.24/MacIsland.dmg"
+    },
+    {
+      "name": "MacIsland.zip",
+      "content_type": "application/zip",
+      "browser_download_url": "https://github.com/fufic123/mac-island/releases/download/v0.3.24/MacIsland.zip"
+    }
+  ]
+}

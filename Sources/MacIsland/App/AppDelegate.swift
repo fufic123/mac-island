@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
         controller = IslandController()
         controller?.show()
+        settings.model = controller?.model
         settings.onReconnect = { [weak self] in self?.controller?.offerConnect() }
         settings.onCheckForUpdates = { [weak self] in self?.controller?.checkForUpdate(manual: true) }
         if !DemoMode.isOn { LoginItem.enableOnce() }

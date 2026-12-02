@@ -7,6 +7,38 @@ struct CompactContent: View {
     let model: IslandModel
 
     var body: some View {
+        if model.updateGate.blocksIsland {
+            updateRequired
+        } else {
+            sessions
+        }
+    }
+
+    /// A required update: its glyph and "Update required" / "Updating…" beside the notch.
+    private var updateRequired: some View {
+        let gem = model.stateGem
+        let height = model.compactSize.height
+        let diameter = model.compactBadgeDiameter
+        let margin = (height - diameter) / 2
+        let installing = { if case .installing = model.updateGate { return true } else { return false } }()
+        return HStack(spacing: IslandModel.compactDotGap) {
+            Color.clear.frame(width: diameter, height: diameter)
+            Bubble(gem: gem, diameter: diameter) {
+                Glyph(symbol: installing ? "arrow.triangle.2.circlepath" : "arrow.down", color: gem.color, size: 12)
+            }
+            Spacer(minLength: 0)
+            Bubble(gem: gem, diameter: diameter) {
+                Glyph(symbol: installing ? "ellipsis" : "exclamationmark", color: gem.color, size: 11)
+            }
+            Color.clear.frame(width: diameter, height: diameter)
+        }
+        .padding(.horizontal, margin)
+        .frame(height: height)
+        .help(installing ? "Updating Mac Island…" : "Update required")
+    }
+
+    @ViewBuilder
+    private var sessions: some View {
         let gem = model.stateGem
         let height = model.compactSize.height
         let diameter = model.compactBadgeDiameter

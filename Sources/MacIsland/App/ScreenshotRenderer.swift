@@ -112,10 +112,20 @@ enum ScreenshotRenderer {
         confirmModel.removingSessionId = "docs"
         shots.append(Shot(name: "feature-remove-confirm", model: confirmModel))
 
-        let update = DemoData.demoStore()
-        let updateModel = expanded(update)
-        updateModel.update = AvailableUpdate(version: "0.4.0", notes: "", zipURL: URL(string: "https://example.com")!)
-        shots.append(Shot(name: "feature-update", model: updateModel))
+        // A newer release holds the island until it's installed: open on "Update now", collapsed,
+        // installing, and failed with the manual download.
+        let release = ReleaseInfo(version: "0.4.0", zipURL: URL(string: "https://example.com/MacIsland.zip")!)
+        for (name, open, installing, error) in [("feature-update", true, false, nil as String?),
+                                                ("update-compact", false, false, nil),
+                                                ("update-installing", true, true, nil),
+                                                ("update-failed", true, false, "The download failed: The Internet connection appears to be offline.")] {
+            let model = open ? expanded(DemoData.demoStore()) : IslandModel(store: DemoData.demoStore())
+            model.currentVersion = "0.3.23"
+            model.update = release
+            model.isUpdating = installing
+            model.updateError = error
+            shots.append(Shot(name: name, model: model))
+        }
 
         let open = DemoData.demoStore()
         waitForReply(open, "docs")

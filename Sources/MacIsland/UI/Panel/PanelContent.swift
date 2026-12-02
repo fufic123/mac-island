@@ -9,6 +9,16 @@ struct PanelContent: View {
     let onOnboarding: (OnboardingAction) -> Void
 
     var body: some View {
+        if model.updateGate.blocksIsland {
+            // A required update holds the island until it's installed.
+            UpdatePanel(model: model)
+        } else {
+            onboardingOrSessions
+        }
+    }
+
+    @ViewBuilder
+    private var onboardingOrSessions: some View {
         switch model.onboarding {
         case .installJQ:
             InstallJQPanel(model: model, onAction: onOnboarding)

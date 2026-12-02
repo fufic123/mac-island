@@ -1,0 +1,205 @@
+import Foundation
+
+/// A semantic version: `1.2.3`, `v1.2.3`, `1.2.3-beta.2`. Missing parts count as 0, so `0.4`
+/// equals `0.4.0`. Build metadata (`+…`) is ignored, as semver says.
+public struct SemanticVersion: Comparable, Hashable, Sendable, CustomStringConvertible {
+    public let numbers: [Int]
+    public let prerelease: [String]
+
+    public init?(_ text: String) {
+        var text = text.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("v") || text.hasPrefix("V") { text.removeFirst() }
+        if let plus = text.firstIndex(of: "+") { text = String(text[..<plus]) }
+        let core: Substring
+        if let dash = text.firstIndex(of: "-") {
+            core = text[..<dash]
+            prerelease = text[text.index(after: dash)...].split(separator: ".").map(String.init)
+            if prerelease.isEmpty { return nil }
+        } else {
+            core = text[...]
+            prerelease = []
+        }
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.count <= 4 else { return nil }
+        var numbers: [Int] = []
+        for part in parts {
+            guard let n = Int(part), n >= 0 else { return nil }
+            numbers.append(n)
+        }
+        while numbers.count < 3 { numbers.append(0) }
+        self.numbers = numbers
+    }
+
+    public var description: String {
+        numbers.map(String.init).joined(separator: ".") + (prerelease.isEmpty ? "" : "-" + prerelease.joined(separator: "."))
+    }
+
+    public static func == (a: Self, b: Self) -> Bool { !(a < b) && !(b < a) }
+    public func hash(into hasher: inout Hasher) {
+        var trimmed = numbers
+        while trimmed.count > 3, trimmed.last == 0 { trimmed.removeLast() }
+        hasher.combine(trimmed)
+        hasher.combine(prerelease)
+    }
+
+    public static func < (a: Self, b: Self) -> Bool {
+        for i in 0..<max(a.numbers.count, b.numbers.count) {
+            let l = i < a.numbers.count ? a.numbers[i] : 0, r = i < b.numbers.count ? b.numbers[i] : 0
+            if l != r { return l < r }
+        }
+        // A prerelease comes before its release.
+        switch (a.prerelease.isEmpty, b.prerelease.isEmpty) {
+        case (true, true): return false
+        case (false, true): return true
+        case (true, false): return false
+        case (false, false): break
+        }
+        for i in 0..<max(a.prerelease.count, b.prerelease.count) {
+            guard i < a.prerelease.count else { return true }
+            guard i < b.prerelease.count else { return false }
+            let l = a.prerelease[i], r = b.prerelease[i]
+            if l == r { continue }
+            switch (Int(l), Int(r)) {
+            case let (x?, y?): return x < y
+            case (.some, nil): return true // numeric identifiers sort before alphanumeric ones
+            case (nil, .some): return false
+            case (nil, nil): return l < r
+            }
+        }
+        return false
+    }
+
+    /// `latest` is newer than `current`. An unreadable version is never newer, and an unreadable
+    /// current version (a dev build) is never behind.
+    public static func isNewer(_ latest: String, than current: String) -> Bool {
+        guard let l = SemanticVersion(latest), let c = SemanticVersion(current) else { return false }
+        return c < l
+    }
+}
+
+/// The latest GitHub release, as `GET /repos/{owner}/{repo}/releases/latest` describes it.
+public struct ReleaseInfo: Equatable, Sendable {
+    public let version: String
+    public let zipURL: URL
+    public let pageURL: URL
+    public let notes: String
+
+    public static let zipAssetName = "MacIsland.zip"
+    public static let repository = "fufic123/mac-island"
+    public static let latestAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    /// Where to download by hand when installing fails.
+    public static let releasesPage = URL(string: "https://github.com/\(repository)/releases/latest")!
+
+    public init(version: String, zipURL: URL, pageURL: URL = ReleaseInfo.releasesPage, notes: String = "") {
+        self.version = version
+        self.zipURL = zipURL
+        self.pageURL = pageURL
+        self.notes = notes
+    }
+
+    /// The release's version (tag without its `v`) and its MacIsland.zip download, or nil when
+    /// the JSON isn't a usable release: a draft, no readable tag, or no https zip asset.
+    public static func parse(_ data: Data) -> ReleaseInfo? {
+        guard let release = try? JSONDecoder().decode(Release.self, from: data),
+              release.draft != true,
+              let version = SemanticVersion(release.tagName),
+              let zip = release.assets.first(where: { $0.name == zipAssetName }),
+              let zipURL = URL(string: zip.browserDownloadUrl), zipURL.scheme == "https"
+        else { return nil }
+        let page = release.htmlUrl.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } ?? releasesPage
+        return ReleaseInfo(version: version.description, zipURL: zipURL, pageURL: page, notes: release.body ?? "")
+    }
+
+    private struct Release: Decodable {
+        let tagName: String
+        let htmlUrl: String?
+        let body: String?
+        let draft: Bool?
+        let assets: [Asset]
+        enum CodingKeys: String, CodingKey { case tagName = "tag_name", htmlUrl = "html_url", body, draft, assets }
+    }
+
+    private struct Asset: Decodable {
+        let name: String
+        let browserDownloadUrl: String
+        enum CodingKeys: String, CodingKey { case name, browserDownloadUrl = "browser_download_url" }
+    }
+}
+
+/// Whether the island may be used, given what's installed and what's out.
+public enum UpdateGate: Equatable, Sendable {
+    /// Up to date (or nothing known newer): the island works as usual.
+    case open
+    /// A newer version is out and nothing is installing it yet.
+    case required(version: String)
+    /// Downloading and swapping in the new version.
+    case installing(version: String)
+    /// Installing failed; offer "Update now" again and the manual download.
+    case failed(version: String, message: String)
+
+    public static func decide(current: String, latest: String?, isInstalling: Bool, error: String?) -> UpdateGate {
+        guard let latest, SemanticVersion.isNewer(latest, than: current) else { return .open }
+        if isInstalling { return .installing(version: latest) }
+        if let error { return .failed(version: latest, message: error) }
+        return .required(version: latest)
+    }
+
+    /// The session lists, peeks and panels are hidden behind the update.
+    public var blocksIsland: Bool { self != .open }
+
+    /// Install by itself only from `.required`: never twice at once, and a failure waits for
+    /// "Update now" or the next scheduled check rather than retrying in a loop.
+    public func shouldAutoInstall(enabled: Bool) -> Bool {
+        if case .required = self { return enabled }
+        return false
+    }
+}
+
+/// When the app must not update itself at all.
+public enum UpdatePolicy {
+    public static let disableVariable = "MAC_ISLAND_NO_UPDATE"
+
+    public enum Skip: Equatable, Sendable {
+        case demo, screenshots, disabledByEnvironment, notBundled
+    }
+
+    /// Why this process must neither check for nor install updates, or nil when it may.
+    public static func skipReason(arguments: [String], environment: [String: String], bundlePath: String) -> Skip? {
+        if arguments.contains("--demo") { return .demo }
+        if arguments.contains("--render-screenshots") || arguments.contains("--dump-lists") { return .screenshots }
+        if let value = environment[disableVariable], !value.isEmpty, value != "0" { return .disabledByEnvironment }
+        // `swift run` runs a bare executable from .build: there's no app to replace.
+        if !bundlePath.hasSuffix(".app") && !bundlePath.hasSuffix(".app/") { return .notBundled }
+        return nil
+    }
+
+    /// Why the app at `bundlePath` can't be replaced in place, or nil when it can.
+    public static func installBlocker(bundlePath: String, parentWritable: Bool) -> String? {
+        if bundlePath.contains("/AppTranslocation/") {
+            return "macOS is running Mac Island from a temporary copy. Move it to Applications and open it again."
+        }
+        if !parentWritable {
+            return "Mac Island can't write to \((bundlePath as NSString).deletingLastPathComponent)."
+        }
+        return nil
+    }
+}
+
+/// When to look for a new release.
+public enum UpdateSchedule {
+    /// The first check, shortly after launch so startup isn't slowed.
+    public static let launchDelay: TimeInterval = 5
+    /// Then every six hours.
+    public static let interval: TimeInterval = 6 * 60 * 60
+    /// After a failed check (offline, rate-limited), sooner than the full interval.
+    public static let retryAfterFailure: TimeInterval = 30 * 60
+
+    /// Seconds until the next check, given how the last one went (nil: none yet).
+    public static func delay(lastCheckSucceeded: Bool?) -> TimeInterval {
+        switch lastCheckSucceeded {
+        case nil: launchDelay
+        case true?: interval
+        case false?: retryAfterFailure
+        }
+    }
+}

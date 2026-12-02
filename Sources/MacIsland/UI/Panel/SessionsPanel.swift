@@ -22,10 +22,6 @@ struct SessionsPanel: View {
         let mixed = scope == .all && model.pages.count > 1
         let orphans = scope == .all ? NoParentItem.items(model: model, now: now) : []
         VStack(spacing: 0) {
-            if let update = model.update {
-                UpdateBanner(model: model, update: update)
-                    .padding(.top, 8)
-            }
             if all.isEmpty && orphans.isEmpty {
                 emptyState
             } else if sessions.isEmpty && !all.isEmpty {

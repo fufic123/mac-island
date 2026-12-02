@@ -187,6 +187,12 @@ final class Preferences {
         }
     }
 
+    /// Download and install a newer release by itself. Off, the island still requires the update
+    /// but waits for "Update now".
+    var autoInstallUpdates: Bool {
+        didSet { defaults.set(autoInstallUpdates, forKey: "autoInstallUpdates") }
+    }
+
     private init() {
         showCost = defaults.object(forKey: "showCost") as? Bool ?? false
         showLimits = defaults.object(forKey: "showLimits") as? Bool ?? true
@@ -210,5 +216,6 @@ final class Preferences {
         let count = defaults.object(forKey: "recentRunsCount") as? Int ?? 3
         recentRunsCount = min(max(count, Self.recentRunsRange.lowerBound), Self.recentRunsRange.upperBound)
         openAtLogin = LoginItem.isEnabled
+        autoInstallUpdates = defaults.object(forKey: "autoInstallUpdates") as? Bool ?? true
     }
 }
