@@ -1,7 +1,9 @@
 import AppKit
+import IslandCore
 import SwiftUI
 
-/// The Settings window: opened from the app menu (⌘,) and the Dock icon's menu.
+/// The Settings window: opened from the menu bar icon, ⌘, and by opening the app again.
+/// The app stays a background app while it's open; it only comes forward and takes focus.
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
@@ -16,18 +18,32 @@ final class SettingsWindowController {
                 onCheckForUpdates: { [weak self] in self?.onCheckForUpdates() }
             )
             let hosting = NSHostingController(rootView: view)
-            let window = NSWindow(contentViewController: hosting)
+            // The window's size is ours: SwiftUI's ideal size would grow it to the whole form.
+            hosting.sizingOptions = []
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowLayout.preferredSize),
+                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            window.contentViewController = hosting
             window.title = "Mac Island Settings"
-            window.styleMask = [.titled, .closable]
             window.appearance = NSAppearance(named: .darkAqua)
             window.isReleasedWhenClosed = false
-            window.center()
+            window.contentMinSize = SettingsWindowLayout.minimumSize
+            window.collectionBehavior.insert(.moveToActiveSpace)
             self.window = window
+            place(window)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
+
+    /// Opens at its preferred size, shrunk to fit the screen with the mouse (or the main one).
+    private func place(_ window: NSWindow) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return window.center() }
+        window.setFrame(SettingsWindowLayout.frame(for: SettingsWindowLayout.preferredSize, in: visible), display: false)
+    }
 }
+
 
 struct SettingsView: View {
     let prefs: Preferences
@@ -158,7 +174,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+        // A grouped form scrolls itself; it fills whatever size the window is.
+        .frame(minWidth: SettingsWindowLayout.minimumSize.width, maxWidth: .infinity,
+               minHeight: SettingsWindowLayout.minimumSize.height, maxHeight: .infinity)
     }
 }

@@ -37,11 +37,11 @@ enum ScreenshotRenderer {
         renderSettings(into: folder)
     }
 
-    /// The Settings window's form, as it opens.
+    /// The Settings window's form, as it opens on a screen with room for it (it scrolls inside).
     private static func renderSettings(into folder: URL) {
         let host = NSHostingView(rootView: SettingsView(prefs: .shared, onReconnect: {}, onCheckForUpdates: {})
             .environment(\.colorScheme, .dark))
-        let size = host.fittingSize
+        let size = SettingsWindowLayout.preferredSize
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height),
                               styleMask: .borderless, backing: .buffered, defer: false)
