@@ -193,7 +193,13 @@ final class Preferences {
         didSet { defaults.set(autoInstallUpdates, forKey: "autoInstallUpdates") }
     }
 
+    /// The Settings tab last open, shown again next time.
+    var settingsTab: SettingsTab {
+        didSet { settingsTab.save(to: defaults) }
+    }
+
     private init() {
+        settingsTab = SettingsTab.load(from: defaults)
         showCost = defaults.object(forKey: "showCost") as? Bool ?? false
         showLimits = defaults.object(forKey: "showLimits") as? Bool ?? true
         let design = defaults.string(forKey: "design").flatMap(Design.init) ?? .crystal

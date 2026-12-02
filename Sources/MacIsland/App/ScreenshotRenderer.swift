@@ -37,28 +37,33 @@ enum ScreenshotRenderer {
         renderSettings(into: folder)
     }
 
-    /// The Settings window's form, as it opens on a screen with room for it (it scrolls inside).
+    /// The Settings window's content at the size it opens at on a screen with room for it, once
+    /// per tab (`settings.png` for General, which the README shows, `settings-<tab>.png` for the
+    /// rest; each scrolls inside). The saved tab isn't changed.
     private static func renderSettings(into folder: URL) {
-        let host = NSHostingView(rootView: SettingsView(prefs: .shared, onReconnect: {}, onCheckForUpdates: {})
-            .environment(\.colorScheme, .dark))
-        let size = SettingsWindowLayout.preferredSize
-        host.frame = NSRect(origin: .zero, size: size)
-        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = host
-        window.orderFrontRegardless()
-        for _ in 0..<4 {
-            host.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-        }
-        defer { window.orderOut(nil) }
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let url = folder.appendingPathComponent("settings.png")
-        if let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: url)
-            print("wrote \(url.path)")
+        let size = SettingsWindowLayout.terminalContentSize
+        for tab in SettingsTab.allCases {
+            let host = NSHostingView(rootView: SettingsView(prefs: .shared, fixedTab: tab, onReconnect: {}, onCheckForUpdates: {})
+                .environment(\.colorScheme, .dark))
+            host.frame = NSRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: size.width, height: size.height),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            window.orderFrontRegardless()
+            for _ in 0..<4 {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+            defer { window.orderOut(nil) }
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let name = tab == .general ? "settings" : "settings-\(tab.rawValue)"
+            let url = folder.appendingPathComponent("\(name).png")
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: url)
+                print("wrote \(url.path)")
+            }
         }
     }
 

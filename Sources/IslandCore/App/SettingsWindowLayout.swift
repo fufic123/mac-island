@@ -1,11 +1,27 @@
 import CoreGraphics
 
-/// Where the Settings window opens: its preferred size, shrunk to fit the screen it opens on.
+/// Where the Settings window opens: the size of a Terminal window, shrunk to fit the screen it
+/// opens on.
 public enum SettingsWindowLayout {
-    /// The size it opens at on a screen with room for it.
-    public static let preferredSize = CGSize(width: 480, height: 760)
-    /// The smallest it can be resized to; the form scrolls inside.
-    public static let minimumSize = CGSize(width: 420, height: 320)
+    /// The user's default Terminal profile: 120 columns by 30 rows of SF Mono 12 pt.
+    public static let terminalColumns = 120
+    public static let terminalRows = 30
+    /// One SF Mono 12 pt cell (advance by line height), and Terminal's padding around the text.
+    public static let terminalCell = CGSize(width: 7.22, height: 14.3)
+    public static let terminalPadding = CGSize(width: 10, height: 10)
+    /// A standard window title bar.
+    public static let titleBarHeight: CGFloat = 28
+
+    /// The content area of such a Terminal window: 877 by 439 pt, rounded up.
+    public static let terminalContentSize = CGSize(
+        width: (CGFloat(terminalColumns) * terminalCell.width + terminalPadding.width).rounded(.up),
+        height: (CGFloat(terminalRows) * terminalCell.height + terminalPadding.height).rounded(.up))
+
+    /// The window frame it opens at on a screen with room for it: a Terminal window's.
+    public static let preferredSize = CGSize(width: terminalContentSize.width,
+                                             height: terminalContentSize.height + titleBarHeight)
+    /// The smallest it can be resized to: the tab bar still fits, each tab scrolls inside.
+    public static let minimumSize = CGSize(width: 400, height: 260)
     /// Space kept free between the window and the screen's edges.
     public static let margin: CGFloat = 40
 
