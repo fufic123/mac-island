@@ -19,6 +19,10 @@ struct Peek: Equatable {
         case firstSession(project: String)
         /// A click found no window for a session whose Claude still runs (e.g. inside tmux).
         case unreachable(project: String)
+        /// A reply couldn't be typed into its session; it's on the clipboard instead.
+        case replyNotSent(project: String)
+        /// A reply went to a session nothing can type into, as hook output (the last resort).
+        case replySentAsNote(project: String)
     }
 
     let id = UUID()
@@ -50,6 +54,7 @@ struct Peek: Equatable {
         case .done: 60
         case .allowed, .denied: 1.2
         case .ruleAdded, .replied: 5
+        case .replyNotSent, .replySentAsNote: 8
         // Stays until the first session shows up.
         case .connected: 24 * 3600
         case .firstSession: 8
@@ -63,6 +68,7 @@ struct Peek: Equatable {
         case .done: .amethyst
         case .allowed, .ruleAdded, .replied: .emerald
         case .denied, .connected, .unreachable: .obsidian
+        case .replyNotSent, .replySentAsNote: .amber
         case .firstSession: .emerald
         }
     }
@@ -71,6 +77,8 @@ struct Peek: Equatable {
     var isTall: Bool {
         if case .done(_, _, _, let summary?) = kind { return !summary.isEmpty }
         if case .firstSession = kind { return true }
+        if case .replyNotSent = kind { return true }
+        if case .replySentAsNote = kind { return true }
         return false
     }
 
@@ -284,6 +292,9 @@ final class IslandModel {
     let prefs = Preferences.shared
     /// The reply field has keyboard focus; the island stays open while typing.
     var isComposing = false
+    /// Replies to this terminal app could be typed in with Accessibility, which the island lacks:
+    /// the open panel says so (once) with a button to the Settings pane.
+    var asksAccessibilityFor: String?
     /// Text being typed in the reply field. Cleared when a different session is opened.
     var replyDraft = ""
     /// The reply screen shows Claude's message cut to its first words until this is set.
@@ -390,8 +401,8 @@ final class IslandModel {
     // MARK: Jobs
 
     /// A blocked job's suggested reply goes out in one click only through the job's own Claude
-    /// Code session, when the island holds its waiting Stop hook (the same channel as typed
-    /// replies). Nothing else is a safe way to deliver it.
+    /// Code session, when the island holds its waiting Stop hook (Claude is idle); it's typed into
+    /// the session like any reply. Nothing else is a safe way to deliver it.
     func replyChannel(for job: BackgroundJob) -> AgentSession? {
         guard job.needsYou, job.suggestedReply != nil, let id = job.sessionId,
               let session = store.sessions[id], session.canReply else { return nil }

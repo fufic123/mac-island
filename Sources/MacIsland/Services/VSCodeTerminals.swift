@@ -1,4 +1,5 @@
 import AppKit
+import IslandCore
 import os
 
 private let log = Logger(subsystem: "com.fufic123.macisland", category: "vscode")
@@ -10,7 +11,7 @@ private let log = Logger(subsystem: "com.fufic123.macisland", category: "vscode"
 /// workspace, which raises the window.
 @MainActor
 enum VSCodeTerminals {
-    private nonisolated static let version = "1.0.0"
+    private nonisolated static let version = "1.1.0"
     private static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mac-island")
 
     /// `pids`: Claude's pid and its ancestors. `fallback` runs when no window claims the terminal
@@ -38,6 +39,33 @@ enum VSCodeTerminals {
             }
             log.info("no window claimed the terminal")
             fallback()
+        }
+    }
+
+    /// Types a reply into the integrated terminal whose shell is one of `pids` (a bracketed paste,
+    /// then Enter), through the extension. False when no window claims it within a second and a
+    /// half (extension missing or not yet reloaded); the request file is removed either way.
+    static func send(_ text: String, pids: [pid_t], done: @escaping @MainActor (Bool) -> Void) {
+        let id = UUID().uuidString
+        let request: [String: Any] = ["id": id, "at": Int(Date().timeIntervalSince1970 * 1000), "pids": pids.map(Int.init),
+                                      "text": ReplyText.bracketedPaste(text)]
+        let file = dir.appendingPathComponent("vscode-send.json")
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+              (try? data.write(to: file, options: [.atomic])) != nil else { return done(false) }
+        chmod(file.path, 0o600)
+        let answer = dir.appendingPathComponent("vscode-send-\(id).json")
+        Task {
+            defer { try? FileManager.default.removeItem(at: file) }
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard FileManager.default.fileExists(atPath: answer.path) else { continue }
+                try? FileManager.default.removeItem(at: answer)
+                log.info("reply typed by the extension")
+                return done(true)
+            }
+            log.info("no window took the reply")
+            done(false)
         }
     }
 

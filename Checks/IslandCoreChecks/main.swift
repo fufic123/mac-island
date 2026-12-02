@@ -238,7 +238,10 @@ MainActor.assumeIsolated {
     check(store.sessions["live"]?.canReply == true, "a waiting reply hook stays offered after nc half-closes")
     check(store.sessions["dead"]?.canReply == false, "a reply hook whose process is gone is no longer offered")
 
-    // A reply typed while Claude works is held, then handed to the reply hook when the turn ends.
+    // A reply typed while Claude works is held, then typed into the terminal when the turn ends;
+    // the reply hook only hears that it can stop waiting.
+    var typed: [(String, String, Bool)] = []
+    store.onDeliverReply = { session, text, waiting in typed.append((session.id, text, waiting)) }
     store.apply(envelope(["session_id": "busy", "hook_event_name": "UserPromptSubmit", "prompt": "go"]))
     store.reply(sessionId: "busy", text: "also check the tests")
     check(store.sessions["busy"]?.queuedReply == "also check the tests", "a reply to a busy session is queued")
@@ -249,10 +252,15 @@ MainActor.assumeIsolated {
         "payload": ["session_id": "busy", "cwd": "/tmp/demo", "hook_event_name": "Stop"],
     ])
     store.apply(try! HookEnvelope.decode(data), reply: .awaitReply(HookConnection(fd: fds[0])))
+    check(typed.count == 1 && typed.first?.0 == "busy" && typed.first?.1 == "also check the tests" && typed.first?.2 == true,
+          "the queued reply is typed into the session when the turn ends")
+    check(store.sessions["busy"]?.queuedReply == nil && store.sessions["busy"]?.status == .working, "and the session is working again")
+    store.replyDelivered(sessionId: "busy", text: "also check the tests")
     var buffer = [UInt8](repeating: 0, count: 64)
     let n = read(fds[1], &buffer, buffer.count)
-    check(n > 0 && String(decoding: buffer[0..<n], as: UTF8.self) == "also check the tests", "the queued reply goes out when the turn ends")
-    check(store.sessions["busy"]?.queuedReply == nil && store.sessions["busy"]?.status == .working, "and the session is working again")
+    check(n > 0 && String(decoding: buffer[0..<n], as: UTF8.self) == ReplyHookProtocol.release,
+          "once typed, the reply hook is released, never handed the text")
+    store.onDeliverReply = nil
 
     // A session removed by hand stays away through late events and comes back with new work.
     store.apply(envelope(["session_id": "gone", "hook_event_name": "Stop", "last_assistant_message": "done"]))
@@ -984,6 +992,7 @@ runInterruptChecks()
 runSwipeChecks()
 runUpdateChecks()
 runPerfChecks()
+runReplyChecks()
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

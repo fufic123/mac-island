@@ -93,8 +93,31 @@ enum TerminalFocuser {
         return nil
     }
 
+    /// The regular (windowed) app the process runs under, if any.
+    static func owningApp(of pid: pid_t) -> NSRunningApplication? {
+        var pid = pid
+        for _ in 0..<20 {
+            if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular { return app }
+            guard let parent = parentPid(of: pid) else { return nil }
+            pid = parent
+        }
+        return nil
+    }
+
+    /// The process and its parents, nearest first.
+    static func ancestry(of pid: pid_t) -> [pid_t] {
+        var chain = [pid]
+        var pid = pid
+        for _ in 0..<20 {
+            guard let parent = parentPid(of: pid) else { break }
+            chain.append(parent)
+            pid = parent
+        }
+        return chain
+    }
+
     /// The process's controlling terminal, e.g. "ttys004".
-    private static func ttyName(of pid: pid_t) -> String? {
+    static func ttyName(of pid: pid_t) -> String? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]

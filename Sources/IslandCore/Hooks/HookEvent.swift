@@ -15,6 +15,8 @@ public struct HookEnvelope: Decodable, Sendable {
     public let hookPid: Int32?
     /// The project's .claude/scheduled_tasks.json, sent by newer hooks only when it changed.
     public let scheduledTasks: ScheduledTasksReport?
+    /// tmux pane, kitty window, WezTerm pane…: where a reply can be typed. Newer hooks only.
+    public let terminal: TerminalInfo?
     public let payload: ClaudeHookPayload
 }
 

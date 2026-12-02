@@ -13,6 +13,11 @@ MainActor.assumeIsolated {
     if let i = CommandLine.arguments.firstIndex(of: "--dump-lists"), i + 1 < CommandLine.arguments.count {
         exit(ListDump.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1])))
     }
+    // Hidden: types a reply into a running session as the island would, no window.
+    // MacIsland --deliver-reply <session-id> <text>
+    if let i = CommandLine.arguments.firstIndex(of: "--deliver-reply"), i + 2 < CommandLine.arguments.count {
+        ReplyCLI.run(sessionId: CommandLine.arguments[i + 1], text: CommandLine.arguments[i + 2])
+    }
     // Only one island: if another copy is already running (say, one started at login and
     // one from /Applications), have that one show Settings and quit this one.
     let me = ProcessInfo.processInfo.processIdentifier

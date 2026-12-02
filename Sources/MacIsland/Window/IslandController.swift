@@ -98,6 +98,13 @@ final class IslandController {
         self.hosting = hosting
         hoverTracker = HoverTracker(view: hosting) { [weak self] in self?.updateHover() }
         store.onSignal = { [weak self] in self?.showPeek(Peek($0)) }
+        if demo == nil {
+            store.onDeliverReply = { [weak self] session, text, hookWaiting in
+                ReplySender.deliver(text, to: session, hookWaiting: hookWaiting) { outcome in
+                    self?.replyDelivered(session: session, text: text, outcome: outcome)
+                }
+            }
+        }
         model.openURL = { [weak self] url in
             // Demo links lead nowhere real: don't open them.
             if self?.demo == nil, !NSWorkspace.shared.open(url) {
@@ -404,6 +411,29 @@ final class IslandController {
             panel.orderOut(nil)
             panel.orderFrontRegardless()
             stickySpace?.add(panel)
+        }
+    }
+
+    /// Says how a reply went. Only `.typed` reached Claude as the user's own prompt.
+    private func replyDelivered(session: AgentSession, text: String, outcome: ReplySender.Outcome) {
+        switch outcome {
+        case .typed:
+            store.replyDelivered(sessionId: session.id, text: text)
+        case .note:
+            if store.sendReplyAsNote(sessionId: session.id, text: text) {
+                showPeek(Peek(kind: .replySentAsNote(project: session.projectName)))
+            } else {
+                ReplySender.copy(text)
+                showPeek(Peek(kind: .replyNotSent(project: session.projectName)))
+            }
+        case let .clipboard(needsAccessibility):
+            store.replyNotDelivered(sessionId: session.id)
+            showPeek(Peek(kind: .replyNotSent(project: session.projectName)))
+            let asked = "replyAccessibilityAsked"
+            if needsAccessibility, !UserDefaults.standard.bool(forKey: asked) {
+                UserDefaults.standard.set(true, forKey: asked)
+                model.asksAccessibilityFor = ReplySender.appName(for: session)
+            }
         }
     }
 

@@ -58,6 +58,8 @@ struct PeekContent: View {
         case .connected: Glyph(symbol: "checkmark", color: Crystal.text, weight: .bold)
         case .firstSession: Equalizer()
         case .unreachable: Glyph(symbol: "questionmark", color: Crystal.secondary, size: 14, weight: .bold)
+        case .replyNotSent: Glyph(symbol: "doc.on.clipboard", color: Crystal.amber)
+        case .replySentAsNote: Glyph(symbol: "arrow.up", color: Crystal.amber, weight: .bold)
         }
     }
 
@@ -73,6 +75,8 @@ struct PeekContent: View {
         case .connected: "Connected"
         case .firstSession: "Started"
         case .unreachable: "Can't open"
+        case .replyNotSent: "Not sent"
+        case .replySentAsNote: "Sent as note"
         }
     }
 
@@ -82,6 +86,7 @@ struct PeekContent: View {
         case .done: Crystal.amethystText
         case .allowed, .ruleAdded, .replied: Crystal.emerald
         case .denied, .connected, .unreachable: Crystal.secondary
+        case .replyNotSent, .replySentAsNote: Crystal.amberText
         case .firstSession: Crystal.emerald
         }
     }
@@ -115,6 +120,11 @@ struct PeekContent: View {
                 + Text("\nHover the notch any time to see your sessions").font(.system(size: 13)).foregroundStyle(Crystal.tertiary)
         case let .unreachable(project):
             Self.news(project, "has no window to open")
+        case let .replyNotSent(project):
+            Text("Couldn't send, copied to clipboard. ").fontWeight(.semibold)
+                + Text("Paste it into the \(project) session").foregroundStyle(Crystal.secondary)
+        case let .replySentAsNote(project):
+            Self.news(project, "got it as hook output, not as your message; Claude may ask you to confirm")
         }
     }
 

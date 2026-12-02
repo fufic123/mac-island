@@ -83,6 +83,8 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Claude Desktop's id for its Code sessions ("local_…"), to open the chat by link.
     public var desktopSessionId: String?
     public var tty: String?
+    /// The multiplexer pane or terminal window Claude runs in, from the hook's environment.
+    public var terminal: TerminalInfo?
     public var pid: Int32?
     /// The background job (`claude --bg`) this session runs as; it has no terminal of its own,
     /// so it opens with `claude attach`.
@@ -100,7 +102,8 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     public var question: String?
     /// Claude's final text of the last turn.
     public var lastMessage: String?
-    /// The background Stop hook is waiting, so a reply typed in the island reaches Claude.
+    /// The background Stop hook is waiting: Claude is idle and a reply typed in the island can be
+    /// typed into its terminal.
     public var canReply = false
     /// Typed in the island while Claude was busy; sent the moment its turn ends.
     public var queuedReply: String?

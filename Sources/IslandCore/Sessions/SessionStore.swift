@@ -155,6 +155,7 @@ public final class SessionStore {
         }
         if let term = envelope.termProgram, !term.isEmpty { s.termProgram = term }
         if let tty = envelope.tty, !tty.isEmpty { s.tty = tty }
+        if let terminal = envelope.terminal { s.terminal = terminal }
         if let pid = envelope.claudePid {
             // A background job's process says so in Claude Code's record; looked up once per process.
             if s.jobId == nil, s.pid != pid, let record = processRecord(pid), record.sessionId == p.sessionId {
@@ -533,17 +534,19 @@ public final class SessionStore {
         sessions[sessionId] = s
     }
 
-    /// Sends a reply typed in the island to Claude via the waiting background Stop hook.
+    /// Sends a reply typed in the island to Claude, as the user's own prompt: `onDeliverReply`
+    /// types it into the session's terminal. The waiting Stop hook is only the sign that Claude
+    /// is idle; it lets go once the prompt lands (UserPromptSubmit) and never passes the text on.
     public func reply(sessionId: String, text: String, now: Date = .now) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = ReplyText.normalized(text)
         guard !text.isEmpty, sessions[sessionId] != nil else { return }
-        guard let waiter = replyWaiters.removeValue(forKey: sessionId) else {
+        guard replyWaiters[sessionId] != nil else {
             // Claude is busy (or its turn ended before the island was listening): hold the reply
             // and hand it over as soon as the turn ends.
             sessions[sessionId]?.queuedReply = text
             return
         }
-        deliver(text, via: waiter, to: sessionId, now: now)
+        deliver(text, to: sessionId, now: now)
     }
 
     /// Drops a reply held for the end of the turn.
@@ -551,10 +554,13 @@ public final class SessionStore {
         sessions[sessionId]?.queuedReply = nil
     }
 
-    private func deliver(_ text: String, via waiter: HookConnection, to sessionId: String, now: Date) {
+    /// Types a reply into a session's terminal. The bool says whether the hook is waiting, which
+    /// the deliverer needs for its last resort.
+    @ObservationIgnored public var onDeliverReply: ((AgentSession, String, Bool) -> Void)?
+
+    private func deliver(_ text: String, to sessionId: String, now: Date) {
         guard var s = sessions[sessionId] else { return }
-        replyWaiterPids.removeValue(forKey: sessionId)
-        waiter.send(Data(text.utf8))
+        let waiting = replyWaiters[sessionId] != nil
         s.canReply = false
         s.queuedReply = nil
         s.suggestion = nil
@@ -564,7 +570,41 @@ public final class SessionStore {
         s.turnStartedAt = now
         s.finishedAt = nil
         sessions[sessionId] = s
-        onSignal?(.replied(project: s.projectName, text: text))
+        if let onDeliverReply {
+            onDeliverReply(s, text, waiting)
+        } else {
+            replyNotDelivered(sessionId: sessionId)
+        }
+    }
+
+    /// The reply was typed into the terminal: the hook can stop waiting.
+    public func replyDelivered(sessionId: String, text: String) {
+        replyWaiterPids.removeValue(forKey: sessionId)
+        replyWaiters.removeValue(forKey: sessionId)?.release()
+        onSignal?(.replied(project: sessions[sessionId]?.projectName ?? "Claude", text: text))
+    }
+
+    /// The reply couldn't be typed in: Claude is still idle and can take a reply again.
+    public func replyNotDelivered(sessionId: String) {
+        guard var s = sessions[sessionId] else { return }
+        s.status = .idle
+        s.activity = nil
+        s.turnStartedAt = nil
+        s.canReply = replyWaiters[sessionId] != nil
+        sessions[sessionId] = s
+    }
+
+    /// Last resort, for a session nothing can type into: the hook hands the reply to Claude as
+    /// hook output, labelled as such. False when no hook is waiting.
+    @discardableResult
+    public func sendReplyAsNote(sessionId: String, text: String) -> Bool {
+        guard let waiter = replyWaiters.removeValue(forKey: sessionId) else {
+            replyNotDelivered(sessionId: sessionId)
+            return false
+        }
+        replyWaiterPids.removeValue(forKey: sessionId)
+        waiter.send(Data(ReplyHookProtocol.note(text).utf8))
+        return true
     }
 
     private func registerReplyWaiter(_ connection: HookConnection, for envelope: HookEnvelope) {
@@ -579,12 +619,14 @@ public final class SessionStore {
         }
         if let message = envelope.payload.lastAssistantMessage, !message.isEmpty { s.lastMessage = message }
         if let pid = envelope.claudePid { s.pid = pid }
+        if let term = envelope.termProgram, !term.isEmpty { s.termProgram = term }
+        if let tty = envelope.tty, !tty.isEmpty { s.tty = tty }
+        if let terminal = envelope.terminal { s.terminal = terminal }
         s.canReply = true
         s.discovered = false
         sessions[id] = s
         if let queued = s.queuedReply {
-            replyWaiters.removeValue(forKey: id)
-            deliver(queued, via: connection, to: id, now: .now)
+            deliver(queued, to: id, now: .now)
         }
     }
 

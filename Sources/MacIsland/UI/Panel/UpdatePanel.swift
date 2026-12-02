@@ -1,6 +1,7 @@
 import AppKit
 import IslandCore
 import SwiftUI
+import ApplicationServices
 
 /// Shown instead of the sessions while a newer release can install itself: "Update required",
 /// then "Updating…" while it installs. When it can't, UpdateBanner is shown instead.
@@ -102,6 +103,44 @@ struct UpdateBanner: View {
             CapsuleButton(title: "Download", background: Crystal.button, foreground: Crystal.text) {
                 NSWorkspace.shared.open(model.update?.pageURL ?? ReleaseInfo.releasesPage)
             }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+}
+
+/// Replies to a terminal without a scripting interface are pasted in, which needs Accessibility.
+/// Shown once, after a reply had to go to the clipboard for lack of it.
+struct AccessibilityBanner: View {
+    let model: IslandModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Crystal.amber)
+            Text("Allow Accessibility to send replies to \(model.asksAccessibilityFor ?? "this terminal")")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Crystal.body)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            CapsuleButton(title: "Open Settings", background: Crystal.button, foreground: Crystal.text) {
+                // Adds the island to the list (switched off), then opens the pane to switch it on.
+                let prompt = "AXTrustedCheckOptionPrompt" as CFString
+                _ = AXIsProcessTrustedWithOptions([prompt: false] as CFDictionary)
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+                model.asksAccessibilityFor = nil
+            }
+            Button {
+                model.asksAccessibilityFor = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Crystal.secondary)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)

@@ -4,7 +4,10 @@
 # For PermissionRequest it waits for the island's Allow/Deny and prints that decision;
 # if the island answers nothing (or isn't running), Claude's normal prompt applies.
 # With --await-reply (registered as an async, asyncRewake Stop hook) it waits in the background
-# for a reply typed in the island and hands it to Claude by exiting 2, which wakes Claude.
+# while Claude is idle, which tells the island the session can take a reply. The island types the
+# reply into the session's terminal itself, so it arrives as the user's own prompt; this hook only
+# passes text on when the island sends it as a note, its last resort for a session it can't type
+# into, and then labels it as exactly that.
 SOCK="$HOME/.mac-island/island.sock"
 [ -S "$SOCK" ] || exit 0
 await_reply=false
@@ -70,27 +73,43 @@ if ! $await_reply && [ "$event" != "PermissionRequest" ] && [ "${project#/}" != 
   fi
 fi
 
+# Where the island can type a reply: the multiplexer pane or terminal window running Claude.
+terminal=$(jq -cn --arg tmux "${TMUX:-}" --arg tmux_pane "${TMUX_PANE:-}" \
+  --arg kitty_window_id "${KITTY_WINDOW_ID:-}" --arg kitty_listen_on "${KITTY_LISTEN_ON:-}" \
+  --arg wezterm_pane "${WEZTERM_PANE:-}" --arg wezterm_unix_socket "${WEZTERM_UNIX_SOCKET:-}" \
+  --arg iterm_session_id "${ITERM_SESSION_ID:-}" \
+  '{tmux: $tmux, tmux_pane: $tmux_pane, kitty_window_id: $kitty_window_id, kitty_listen_on: $kitty_listen_on,
+    wezterm_pane: $wezterm_pane, wezterm_unix_socket: $wezterm_unix_socket, iterm_session_id: $iterm_session_id}
+   | with_entries(select(.value != ""))' 2>/dev/null)
+
 envelope=$(printf '%s' "$payload" \
   | jq -c --arg term "$term" --arg tty "$tty" --argjson pid "$pid" --arg branch "$branch" \
       --argjson await "$await_reply" --argjson hookpid $$ --argjson crons "${crons:-null}" \
+      --argjson terminal "${terminal:-null}" \
       '{source: "claude", term_program: $term, tty: $tty, claude_pid: $pid, git_branch: $branch, await_reply: $await, hook_pid: $hookpid, payload: .}
+       + (if $terminal == null or $terminal == {} then {} else {terminal: $terminal} end)
        + (if $crons == null then {} else {scheduled_tasks: $crons} end)' 2>/dev/null)
 [ -n "$envelope" ] || exit 0
 
 if $await_reply; then
-  # Blocks until the user replies in the island, or the island lets go (new prompt, session end),
-  # which it says with RELEASE. Nothing at all means the island quit or restarted: wait for it to
-  # come back and ask again, so a reply typed after an update still reaches Claude. Claude ends
-  # this hook at its timeout or when the session ends.
+  # Blocks until the island lets go (it typed the reply into the terminal, a new prompt came, the
+  # session ended), which it says with RELEASE. Nothing at all means the island quit or restarted:
+  # wait for it to come back and ask again. Claude ends this hook at its timeout or session end.
+  # Anything but a note ends the wait quietly: a reply is never handed to Claude as hook output,
+  # where it would read as feedback rather than the user's message (and would duplicate the
+  # prompt the island typed).
   RELEASE="__mac_island_release__"
+  NOTE="__mac_island_note__"
   while :; do
     reply=$(printf '%s\n' "$envelope" | nc -U "$SOCK" 2>/dev/null)
     case "$reply" in
-      "$RELEASE") exit 0 ;;
       "") sleep 2 ;;
-      *)
-        printf 'The user replied from Mac Island (the notch island):\n%s\n' "$reply" >&2
+      "$NOTE"$'\n'*)
+        note=${reply#"$NOTE"$'\n'}
+        [ -n "$note" ] || exit 0
+        printf '%s\n%s\n' "Mac Island (the user's notch app for Claude Code) couldn't type this reply into the session's terminal, so it is passed on here as hook output. The user wrote it in Mac Island as their answer to your last message:" "$note" >&2
         exit 2 ;;
+      *) exit 0 ;;
     esac
   done
 elif [ "$event" = "PermissionRequest" ]; then

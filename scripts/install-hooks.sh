@@ -55,7 +55,7 @@ jq --arg cmd "$HOOK" --arg status "$STATUS" --argjson original "$original_status
   def entry($e):
     { hooks: [{ type: "command", command: $cmd, timeout: (if $e == "PermissionRequest" then 86400 else 5 end) }] }
     + (if ($toolEvents | index($e)) then { matcher: "*" } else {} end);
-  # Background Stop hook that waits for a reply typed in the island and wakes Claude with it.
+  # Background Stop hook that waits while Claude is idle, so the island knows it can type a reply in.
   # Without a long timeout Claude kills it after 10 minutes and later replies go nowhere.
   def awaitEntry:
     { hooks: [{ type: "command", command: ($cmd + " --await-reply"), async: true, asyncRewake: true, timeout: 86400 }] };
