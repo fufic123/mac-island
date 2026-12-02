@@ -7,10 +7,9 @@ import IslandCore
 func runReplyChecks() {
     // MARK: Choosing how to deliver
 
-    func pick(_ term: String?, tty: String? = "ttys004", _ terminal: TerminalInfo? = nil, desktop: String? = nil,
-              window: Bool = true, paste: Bool = true, hook: Bool = true) -> ReplyMethod {
-        ReplyRouting.method(termProgram: term, tty: tty, terminal: terminal, desktopSessionId: desktop,
-                            hasWindow: window, canPaste: paste, hookWaiting: hook)
+    func pick(_ term: String?, tty: String? = "ttys004", _ terminal: TerminalInfo? = nil, kitty: String? = nil,
+              window: Bool = true, hook: Bool = true) -> ReplyMethod {
+        ReplyRouting.method(termProgram: term, tty: tty, terminal: terminal, kittyAddress: kitty, hasWindow: window, hookWaiting: hook)
     }
     let tmuxInfo = TerminalInfo(tmux: "/private/tmp/tmux-501/default,1234,0", tmuxPane: "%3")
     check(pick("tmux", tmuxInfo) == .tmux(socket: "/private/tmp/tmux-501/default", pane: "%3"), "tmux: send to the pane on its own server")
@@ -21,21 +20,19 @@ func runReplyChecks() {
           "a malformed tmux pane is never used")
     check(pick("iTerm.app") == .iTerm(tty: "ttys004"), "iTerm2: the session with Claude's tty")
     check(pick("Apple_Terminal") == .terminalApp(tty: "ttys004"), "Terminal.app: the tab with Claude's tty")
-    check(pick("Apple_Terminal", tty: "../../etc", paste: false, hook: false) == .clipboard, "a malformed tty is never used")
-    check(pick("xterm-kitty", TerminalInfo(kittyWindowId: "7", kittyListenOn: "unix:/tmp/kitty-42")) == .kitty(listenOn: "unix:/tmp/kitty-42", windowId: "7"),
+    check(pick("Apple_Terminal", tty: "../../etc", hook: false) == .clipboard, "a malformed tty is never used")
+    check(pick("xterm-kitty", TerminalInfo(kittyWindowId: "7", kittyListenOn: "unix:/tmp/kitty-42"), kitty: "unix:/tmp/kitty-42") == .kitty(listenOn: "unix:/tmp/kitty-42", windowId: "7"),
           "kitty: remote control to Claude's window")
+    check(pick("xterm-kitty", TerminalInfo(kittyWindowId: "7", kittyListenOn: "tcp:10.0.0.5:1234"), kitty: nil) == .clipboard,
+          "kitty without a verified address: the clipboard")
     check(pick("WezTerm", TerminalInfo(weztermPane: "12", weztermUnixSocket: "/Users/me/.local/share/wezterm/sock")) == .wezterm(socket: "/Users/me/.local/share/wezterm/sock", pane: "12"),
           "WezTerm: its CLI to Claude's pane")
     check(pick("vscode") == .vscode, "VS Code / Cursor: the bundled extension types into the integrated terminal")
-    check(pick("ghostty") == .paste(.app(termProgram: "ghostty")), "Ghostty: paste into its window")
-    check(pick("WarpTerminal") == .paste(.app(termProgram: "WarpTerminal")), "Warp: paste into its window")
-    check(pick("claude-desktop", tty: nil, desktop: "local_abcdef12") == .paste(.claudeDesktop(sessionId: "local_abcdef12")),
-          "Claude Desktop: open the chat and paste into it")
-    check(pick(nil, tty: nil) == .paste(.app(termProgram: nil)), "an unknown terminal with a window: paste into it")
-    check(pick("ghostty", paste: false) == .clipboard, "no Accessibility: the clipboard, not a keystroke")
-    check(pick("claude-desktop", tty: nil, paste: false) == .clipboard, "Claude Desktop without Accessibility: the clipboard")
-    check(pick(nil, tty: nil, window: false, paste: true, hook: true) == .hookNote, "no window anywhere: the hook note, the last resort")
-    check(pick(nil, tty: nil, window: false, paste: true, hook: false) == .clipboard, "no window and no hook: the clipboard")
+    check(pick("ghostty") == .clipboard && pick("WarpTerminal") == .clipboard && pick(nil, tty: nil) == .clipboard,
+          "Ghostty, Warp, unknown terminals: the clipboard, never keystrokes into an unverifiable window")
+    check(pick("claude-desktop", tty: nil) == .clipboard, "Claude Desktop: the clipboard")
+    check(pick(nil, tty: nil, window: false, hook: true) == .hookNote, "no window anywhere: the hook note, the last resort")
+    check(pick(nil, tty: nil, window: false, hook: false) == .clipboard, "no window and no hook: the clipboard")
 
     // MARK: Fallback
 
@@ -43,11 +40,68 @@ func runReplyChecks() {
           "a failed delivery to a window goes to the clipboard, not to the hook")
     check(ReplyRouting.fallback(hookWaiting: true, hasWindow: false) == .hookNote, "with no window, the hook note")
     check(ReplyRouting.fallback(hookWaiting: false, hasWindow: false) == .clipboard, "and with no hook either, the clipboard")
-    check(ReplyRouting.needsAccessibility(termProgram: "ghostty", tty: "ttys004", terminal: nil, hasWindow: true, canPaste: false),
-          "pasting into Ghostty needs Accessibility, which the island asks for")
-    check(!ReplyRouting.needsAccessibility(termProgram: "iTerm.app", tty: "ttys004", terminal: nil, hasWindow: true, canPaste: false)
-          && !ReplyRouting.needsAccessibility(termProgram: "tmux", tty: "ttys004", terminal: tmuxInfo, hasWindow: true, canPaste: false),
-          "iTerm2 and tmux don't need Accessibility")
+
+    // MARK: Verifying the target before typing
+
+    let claude = TargetFacts(claudeTty: "ttys004", claudeProcessGroup: 500, terminalForegroundGroup: 500)
+    func with(_ f: TargetFacts, tty: String? = nil, pids: [Int32]? = nil) -> TargetFacts {
+        var f = f
+        f.targetTty = tty
+        f.targetForegroundPids = pids
+        return f
+    }
+    check(ReplyVerification.targetIsClaude(with(claude, tty: "/dev/ttys004"), claudePid: 501),
+          "verify: Claude in the foreground of the target's tty may be typed into")
+    check(!ReplyVerification.targetIsClaude(with(claude, tty: "/dev/ttys007"), claudePid: 501),
+          "verify: a pane or tab with another tty (a plain zsh) is refused")
+    var suspended = claude
+    suspended.terminalForegroundGroup = 400
+    check(!ReplyVerification.targetIsClaude(with(suspended, tty: "/dev/ttys004"), claudePid: 501),
+          "verify: a shell (or a command Claude runs) in the foreground of Claude's tty is refused")
+    check(!ReplyVerification.targetIsClaude(claude, claudePid: 501),
+          "verify: no word from the terminal about the target means no typing")
+    check(!ReplyVerification.targetIsClaude(TargetFacts(targetTty: "/dev/ttys004"), claudePid: 501),
+          "verify: unknown process facts mean no typing")
+    check(ReplyVerification.targetIsClaude(with(claude, pids: [501]), claudePid: 501)
+          && !ReplyVerification.targetIsClaude(with(claude, pids: [777]), claudePid: 501),
+          "verify: kitty must list Claude among the window's foreground processes")
+    let kittyLs = Data(#"[{"tabs":[{"windows":[{"id":7,"foreground_processes":[{"pid":501,"cmdline":["claude"]}]},{"id":8,"foreground_processes":[{"pid":900,"cmdline":["-zsh"]}]}]}]}]"#.utf8)
+    check(ReplyVerification.kittyForegroundPids(kittyLs, windowId: "7") == [501]
+          && ReplyVerification.kittyForegroundPids(kittyLs, windowId: "8") == [900]
+          && ReplyVerification.kittyForegroundPids(kittyLs, windowId: "9") == nil,
+          "verify: kitty's window list is read by window id")
+    let wezList = Data(#"[{"pane_id":12,"tty_name":"/dev/ttys004"},{"pane_id":13,"tty_name":"/dev/ttys008"}]"#.utf8)
+    check(ReplyVerification.weztermPaneTty(wezList, paneId: "12") == "/dev/ttys004" && ReplyVerification.weztermPaneTty(wezList, paneId: "14") == nil,
+          "verify: WezTerm's pane list gives the pane's tty")
+    if let live = ProcessTerminal.facts(pid: getpid()) {
+        check(live.claudeTty != nil && live.claudeProcessGroup != nil, "verify: a process's tty and group read from the kernel")
+    }
+
+    // MARK: kitty's address
+
+    let me = getuid()
+    let fs: (String) -> (isSocket: Bool, uid: uid_t)? = { path in
+        switch path {
+        case "/tmp/kitty-42": (true, me)
+        case "/tmp/kitty-foreign": (true, me + 1)
+        case "/tmp/not-a-socket": (false, me)
+        default: nil
+        }
+    }
+    check(ReplyRouting.safeKittyAddress("unix:/tmp/kitty-42", uid: me, owner: fs) == "unix:/tmp/kitty-42",
+          "kitty address: a Unix socket owned by this user is accepted")
+    check(ReplyRouting.safeKittyAddress("unix:/tmp/kitty-foreign", uid: me, owner: fs) == nil, "kitty address: another user's socket is refused")
+    check(ReplyRouting.safeKittyAddress("unix:/tmp/not-a-socket", uid: me, owner: fs) == nil, "kitty address: a file that isn't a socket is refused")
+    check(ReplyRouting.safeKittyAddress("unix:/tmp/missing", uid: me, owner: fs) == nil, "kitty address: a missing socket is refused")
+    check(ReplyRouting.safeKittyAddress("tcp:10.0.0.5:1234", uid: me, owner: fs) == nil
+          && ReplyRouting.safeKittyAddress("tcp:127.0.0.1:1234", uid: me, owner: fs) == nil,
+          "kitty address: TCP, remote or loopback, is refused")
+    check(ReplyRouting.safeKittyAddress("unix:@kitty", uid: me, owner: fs) == nil
+          && ReplyRouting.safeKittyAddress("unix:tmp/kitty-42", uid: me, owner: fs) == nil
+          && ReplyRouting.safeKittyAddress("unix:/tmp/../tmp/kitty-42", uid: me, owner: fs) == nil
+          && ReplyRouting.safeKittyAddress("unixx:/tmp/kitty-42", uid: me, owner: fs) == nil
+          && ReplyRouting.safeKittyAddress(" unix:/tmp/kitty-42", uid: me, owner: fs) == nil,
+          "kitty address: abstract, relative, dotted and lookalike addresses are refused")
 
     // MARK: Text
 
@@ -101,6 +155,7 @@ func runReplyChecks() {
     let terminal = ReplyCommands.appleScriptArguments(for: .terminalApp(tty: "ttys004"), text: tricky) ?? []
     check(terminal.count == 4 && !terminal[3].contains("\r") && !terminal[3].hasSuffix("\n"),
           "Terminal.app: the paste, whose single Enter is the newline `do script` adds")
+    check(terminal[1].contains("if not busy of t then error"), "Terminal.app: a tab at its shell prompt is never typed into")
 
     // MARK: A session's terminal, from its process
 

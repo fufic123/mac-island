@@ -426,14 +426,12 @@ final class IslandController {
                 ReplySender.copy(text)
                 showPeek(Peek(kind: .replyNotSent(project: session.projectName)))
             }
-        case let .clipboard(needsAccessibility):
+        case .clipboard:
             store.replyNotDelivered(sessionId: session.id)
             showPeek(Peek(kind: .replyNotSent(project: session.projectName)))
-            let asked = "replyAccessibilityAsked"
-            if needsAccessibility, !UserDefaults.standard.bool(forKey: asked) {
-                UserDefaults.standard.set(true, forKey: asked)
-                model.asksAccessibilityFor = ReplySender.appName(for: session)
-            }
+            // Claude Desktop has no way in for a reply and its window can't be checked before
+            // typing: open the chat, so the copied reply is one ⌘V away.
+            if session.termProgram == "claude-desktop" { TerminalFocuser.focus(session) }
         }
     }
 

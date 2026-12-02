@@ -292,9 +292,6 @@ final class IslandModel {
     let prefs = Preferences.shared
     /// The reply field has keyboard focus; the island stays open while typing.
     var isComposing = false
-    /// Replies to this terminal app could be typed in with Accessibility, which the island lacks:
-    /// the open panel says so (once) with a button to the Settings pane.
-    var asksAccessibilityFor: String?
     /// Text being typed in the reply field. Cleared when a different session is opened.
     var replyDraft = ""
     /// The reply screen shows Claude's message cut to its first words until this is set.

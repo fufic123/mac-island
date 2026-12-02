@@ -16,7 +16,8 @@ MainActor.assumeIsolated {
     // Hidden: types a reply into a running session as the island would, no window.
     // MacIsland --deliver-reply <session-id> <text>
     if let i = CommandLine.arguments.firstIndex(of: "--deliver-reply"), i + 2 < CommandLine.arguments.count {
-        ReplyCLI.run(sessionId: CommandLine.arguments[i + 1], text: CommandLine.arguments[i + 2])
+        let pane = CommandLine.arguments.firstIndex(of: "--tmux-pane").flatMap { $0 + 1 < CommandLine.arguments.count ? CommandLine.arguments[$0 + 1] : nil }
+        ReplyCLI.run(sessionId: CommandLine.arguments[i + 1], text: CommandLine.arguments[i + 2], tmuxPane: pane)
     }
     // Only one island: if another copy is already running (say, one started at login and
     // one from /Applications), have that one show Settings and quit this one.

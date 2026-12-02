@@ -56,24 +56,15 @@ public struct TerminalInfo: Codable, Sendable, Equatable {
     }
 }
 
-/// An app the reply is pasted into (Accessibility needed), after raising the session's window.
-public enum PasteHost: Equatable, Sendable {
-    /// Claude Desktop's Code session, opened by its claude:// link first.
-    case claudeDesktop(sessionId: String?)
-    /// Any other terminal app, identified by TERM_PROGRAM.
-    case app(termProgram: String?)
-}
-
 /// How a reply reaches a session.
 public enum ReplyMethod: Equatable, Sendable {
     case tmux(socket: String?, pane: String)
     case iTerm(tty: String)
     case terminalApp(tty: String)
-    case kitty(listenOn: String?, windowId: String)
+    case kitty(listenOn: String, windowId: String)
     case wezterm(socket: String?, pane: String)
     /// The bundled VS Code / Cursor / Windsurf extension types into the integrated terminal.
     case vscode
-    case paste(PasteHost)
     /// Nothing can type into the session: hand the reply over through the waiting Stop hook,
     /// labelled as what it is. Claude sees it as hook output, not as the user's prompt.
     case hookNote
@@ -82,12 +73,15 @@ public enum ReplyMethod: Equatable, Sendable {
 }
 
 public enum ReplyRouting {
-    /// Picks the way to deliver a reply to a session.
-    /// - `hasWindow`: the session's process runs under a GUI app the island can raise.
-    /// - `canPaste`: the island may post keystrokes (Accessibility granted).
+    /// Picks the way to deliver a reply to a session. Only terminals that can say which tty (or
+    /// process) a pane or tab belongs to are typed into, so the target can be checked first.
+    /// Others (Ghostty, Warp, Claude Desktop…) get the clipboard: pasting into whatever window is
+    /// in front can't be checked to be Claude's, and Return there could run a shell command.
+    /// - `hasWindow`: the session's process runs under a GUI app.
     /// - `hookWaiting`: the session's background Stop hook is connected.
-    public static func method(termProgram: String?, tty: String?, terminal: TerminalInfo?, desktopSessionId: String? = nil,
-                              hasWindow: Bool, canPaste: Bool, hookWaiting: Bool) -> ReplyMethod {
+    /// - `kittyAddress`: KITTY_LISTEN_ON, already checked with `safeKittyAddress`.
+    public static func method(termProgram: String?, tty: String?, terminal: TerminalInfo?, kittyAddress: String? = nil,
+                              hasWindow: Bool, hookWaiting: Bool) -> ReplyMethod {
         // tmux first: TERM_PROGRAM is "tmux" inside it, whatever terminal shows it, and send-keys
         // reaches the pane even when no window shows it at all.
         if let pane = terminal?.tmuxPane, isTmuxPane(pane) {
@@ -99,36 +93,25 @@ public enum ReplyRouting {
             if let validTty { return .iTerm(tty: validTty) }
         case "Apple_Terminal":
             if let validTty { return .terminalApp(tty: validTty) }
-        case "claude-desktop":
-            return canPaste ? .paste(.claudeDesktop(sessionId: desktopSessionId)) : fallback(hookWaiting: hookWaiting, hasWindow: true)
         case "vscode":
             return .vscode
         default:
             break
         }
-        if let id = terminal?.kittyWindowId, isNumber(id) {
-            return .kitty(listenOn: terminal?.kittyListenOn.flatMap(safeListenAddress), windowId: id)
+        if let id = terminal?.kittyWindowId, isNumber(id), let kittyAddress {
+            return .kitty(listenOn: kittyAddress, windowId: id)
         }
         if let pane = terminal?.weztermPane, isNumber(pane) {
             return .wezterm(socket: terminal?.weztermUnixSocket.flatMap(safePath), pane: pane)
         }
-        if hasWindow && canPaste { return .paste(.app(termProgram: termProgram)) }
         return fallback(hookWaiting: hookWaiting, hasWindow: hasWindow)
     }
 
     /// When the chosen way fails, or there is none. A session with a window the user can paste
     /// into gets the clipboard (their paste is a real prompt); the hook note is only for a session
-    /// with no window at all, where pasting isn't possible either.
+    /// with no window at all.
     public static func fallback(hookWaiting: Bool, hasWindow: Bool) -> ReplyMethod {
         hookWaiting && !hasWindow ? .hookNote : .clipboard
-    }
-
-    /// Accessibility is what's missing: the island asks for it (once).
-    public static func needsAccessibility(termProgram: String?, tty: String?, terminal: TerminalInfo?, hasWindow: Bool, canPaste: Bool) -> Bool {
-        guard !canPaste, hasWindow else { return false }
-        let native = method(termProgram: termProgram, tty: tty, terminal: terminal, hasWindow: true, canPaste: true, hookWaiting: false)
-        if case .paste = native { return true }
-        return false
     }
 
     public static func isTmuxPane(_ s: String) -> Bool { s.range(of: "^%[0-9]{1,6}$", options: .regularExpression) != nil }
@@ -137,14 +120,98 @@ public enum ReplyRouting {
 
     /// An absolute path with nothing that could be read as an option or a control character.
     static func safePath(_ s: String) -> String? {
-        guard s.hasPrefix("/"), s.count < 1024, !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0 == "\u{7f}" })
+        guard s.hasPrefix("/"), s.count < 1024, !s.contains("/../"), !s.hasSuffix("/.."),
+              !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0 == "\u{7f}" })
         else { return nil }
         return s
     }
 
-    static func safeListenAddress(_ s: String) -> String? {
-        guard s.range(of: "^(unix:|tcp:)[^\\s]{1,1000}$", options: .regularExpression) != nil else { return nil }
-        return s
+    /// KITTY_LISTEN_ON, accepted only as a Unix socket at an absolute path that is a socket owned
+    /// by this user. TCP (local or not), abstract sockets and anything else are refused, so a
+    /// reply can't be sent to a kitty somebody else runs. `owner` stats the path: (is a socket,
+    /// owner uid), nil when it doesn't exist.
+    public static func safeKittyAddress(_ s: String, uid: uid_t = getuid(),
+                                        owner: (String) -> (isSocket: Bool, uid: uid_t)? = socketOwner) -> String? {
+        guard s.hasPrefix("unix:") else { return nil }
+        let path = String(s.dropFirst(5))
+        guard let path = safePath(path), let facts = owner(path), facts.isSocket, facts.uid == uid else { return nil }
+        return "unix:" + path
+    }
+
+    /// A Unix socket's owner, from lstat (a symlink is not followed, so it can't point elsewhere).
+    public static func socketOwner(_ path: String) -> (isSocket: Bool, uid: uid_t)? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        return ((st.st_mode & S_IFMT) == S_IFSOCK, st.st_uid)
+    }
+}
+
+/// Facts about a typing target, gathered right before typing.
+public struct TargetFacts: Equatable, Sendable {
+    /// Claude's controlling terminal, from the kernel ("ttys004").
+    public var claudeTty: String?
+    /// Claude's process group, and the group in the foreground of its terminal.
+    public var claudeProcessGroup: Int32?
+    public var terminalForegroundGroup: Int32?
+    /// The tty the terminal says the pane / tab / window has (tmux pane_tty, Terminal and iTerm2
+    /// `tty`, WezTerm tty_name), "/dev/" or not.
+    public var targetTty: String?
+    /// kitty: the processes in the foreground of the window.
+    public var targetForegroundPids: [Int32]?
+
+    public init(claudeTty: String? = nil, claudeProcessGroup: Int32? = nil, terminalForegroundGroup: Int32? = nil,
+                targetTty: String? = nil, targetForegroundPids: [Int32]? = nil) {
+        self.claudeTty = claudeTty
+        self.claudeProcessGroup = claudeProcessGroup
+        self.terminalForegroundGroup = terminalForegroundGroup
+        self.targetTty = targetTty
+        self.targetForegroundPids = targetForegroundPids
+    }
+}
+
+public enum ReplyVerification {
+    /// Typing is allowed only when Claude is the foreground process of its terminal (not a shell
+    /// it was suspended to, not a command it's running) and the terminal confirms the target is
+    /// that terminal: its tty, or for kitty Claude among the window's foreground processes.
+    /// Anything unknown fails closed.
+    public static func targetIsClaude(_ f: TargetFacts, claudePid: Int32) -> Bool {
+        guard let tty = f.claudeTty, ReplyRouting.isTty(tty),
+              let group = f.claudeProcessGroup, group > 0,
+              let foreground = f.terminalForegroundGroup, foreground == group else { return false }
+        var confirmed = false
+        if let target = f.targetTty {
+            guard strip(target) == tty else { return false }
+            confirmed = true
+        }
+        if let pids = f.targetForegroundPids {
+            guard pids.contains(claudePid) else { return false }
+            confirmed = true
+        }
+        return confirmed
+    }
+
+    static func strip(_ tty: String) -> String {
+        tty.hasPrefix("/dev/") ? String(tty.dropFirst(5)) : tty
+    }
+
+    /// `kitty @ ls`: the foreground processes of window `id`, nil when it isn't listed.
+    public static func kittyForegroundPids(_ json: Data, windowId: String) -> [Int32]? {
+        guard let id = Int(windowId), let osWindows = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]] else { return nil }
+        for os in osWindows {
+            for tab in os["tabs"] as? [[String: Any]] ?? [] {
+                for window in tab["windows"] as? [[String: Any]] ?? [] where (window["id"] as? Int) == id {
+                    let procs = window["foreground_processes"] as? [[String: Any]] ?? []
+                    return procs.compactMap { ($0["pid"] as? Int).map(Int32.init) }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// `wezterm cli list --format json`: the tty of pane `id`, nil when it isn't listed.
+    public static func weztermPaneTty(_ json: Data, paneId: String) -> String? {
+        guard let id = Int(paneId), let panes = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]] else { return nil }
+        return panes.first { ($0["pane_id"] as? Int) == id }?["tty_name"] as? String
     }
 }
 
@@ -196,12 +263,21 @@ public enum ReplyCommands {
 
     /// kitty's remote control: `--stdin` sends the text as is (kitty would otherwise read escapes
     /// in it), wrapped as a bracketed paste; Enter follows.
-    public static func kitty(listenOn: String?, windowId: String, text: String) -> (paste: ReplyCommand, submit: ReplyCommand) {
-        let base = ["@"] + (listenOn.map { ["--to", $0] } ?? [])
+    public static func kitty(listenOn: String, windowId: String, text: String) -> (paste: ReplyCommand, submit: ReplyCommand) {
+        let base = ["@", "--to", listenOn]
         let target = ["--match", "id:\(windowId)"]
         return (ReplyCommand(base + ["send-text"] + target + ["--stdin"], stdin: ReplyText.bracketedPaste(text)),
                 // Without --stdin kitty reads escapes in the text: "\\r" is Enter.
                 ReplyCommand(base + ["send-text"] + target + ["\\r"]))
+    }
+
+    public static func kittyList(listenOn: String) -> ReplyCommand { ReplyCommand(["@", "--to", listenOn, "ls"]) }
+
+    public static func weztermList() -> ReplyCommand { ReplyCommand(["cli", "list", "--format", "json"]) }
+
+    /// tmux: the pane's tty, to check before typing.
+    public static func tmuxPaneTty(socket: String?, pane: String) -> ReplyCommand {
+        ReplyCommand((socket.map { ["-S", $0] } ?? []) + ["display-message", "-p", "-t", pane, "#{pane_tty}"])
     }
 
     /// WezTerm: `send-text` reads stdin and pastes it bracketed by default; Enter goes unpasted.
@@ -253,6 +329,8 @@ public enum ReplyCommands {
                 repeat with w in windows
                     repeat with t in tabs of w
                         if tty of t is targetTty then
+                            -- A tab at its shell prompt would run the text as a command.
+                            if not busy of t then error "no program in the foreground"
                             do script (item 2 of argv) in t
                             return "sent"
                         end if

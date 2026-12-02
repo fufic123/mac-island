@@ -47,3 +47,18 @@ public enum ProcessEnvironment {
         return info == TerminalInfo() ? nil : info
     }
 }
+
+/// A process's place in its terminal, from the kernel.
+public enum ProcessTerminal {
+    /// Its controlling tty ("ttys004"), its process group and the terminal's foreground group.
+    public static func facts(pid: Int32) -> TargetFacts? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+        let dev = info.kp_eproc.e_tdev
+        guard dev != -1, dev != 0, let name = devname(dev, S_IFCHR) else { return nil }
+        return TargetFacts(claudeTty: String(cString: name), claudeProcessGroup: info.kp_eproc.e_pgid,
+                           terminalForegroundGroup: info.kp_eproc.e_tpgid)
+    }
+}
