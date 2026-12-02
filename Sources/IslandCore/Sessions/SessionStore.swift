@@ -347,19 +347,44 @@ public final class SessionStore {
         return s.subagents.count - 1
     }
 
-    /// Esc in the terminal sends no hook event, but Claude writes "[Request interrupted by user]"
-    /// into the transcript. Checked for sessions that look busy, only when the file changed.
+    /// How long Claude Code's process record may say "idle" mid-turn before the turn counts as
+    /// stopped: a turn that ends normally sends its Stop well within this.
+    static let idleRecordGrace: TimeInterval = 4
+
+    /// Esc in the terminal sends no hook event (no Stop either). Claude writes "[Request interrupted
+    /// by user]" into the transcript when it cut off text or a tool call, which is read when the
+    /// file changes; Esc while Claude was still thinking writes nothing there, but its process
+    /// record (~/.claude/sessions/<pid>.json) turns "idle" with no Stop following.
     public func checkInterrupts(now: Date = .now) {
         for (id, s) in sessions where s.status == .working || s.status.needsAttention {
             guard let path = s.transcriptPath,
-                  let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                  modified != transcriptChecked[id]
+                  let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            else {
+                if s.status == .working, idleSinceTurn(s, now: now) { markInterrupted(id, now: now) }
+                continue
+            }
+            if modified != transcriptChecked[id] {
+                transcriptChecked[id] = modified
+                // An interrupt written before this turn started is the previous turn's.
+                if modified > (s.turnStartedAt ?? .distantPast), Transcript.endsWithInterrupt(path) {
+                    markInterrupted(id, now: now)
+                    continue
+                }
+            }
+            // A turn that finished (its Stop lost) is left to discovery, which reads it as done.
+            guard s.status == .working, idleSinceTurn(s, now: now),
+                  TranscriptScanner.read(path: path, sessionId: id, modified: modified, now: now)?.phase != .done
             else { continue }
-            transcriptChecked[id] = modified
-            // An interrupt written before this turn started is the previous turn's.
-            guard modified > (s.turnStartedAt ?? .distantPast), Transcript.endsWithInterrupt(path) else { continue }
             markInterrupted(id, now: now)
         }
+    }
+
+    /// The session's process says it has been at the prompt since after this turn started.
+    private func idleSinceTurn(_ s: AgentSession, now: Date) -> Bool {
+        guard let pid = s.pid, let record = processRecord(pid), record.sessionId == s.id,
+              record.status == "idle", let since = record.statusUpdatedAt
+        else { return false }
+        return since > (s.turnStartedAt ?? s.lastEventAt) && now.timeIntervalSince(since) >= Self.idleRecordGrace
     }
 
     private func markInterrupted(_ id: String, now: Date, byUser: Bool = true) {
@@ -732,13 +757,22 @@ public final class SessionStore {
             for info in found {
                 let alive = !info.finished && !info.interrupted
                     && now.timeIntervalSince(info.modified) < Self.subagentQuietLimit
+                // Esc stops the turn's subagents; one that writes again afterwards runs in the
+                // background and is still at work.
+                let writtenSince = { (at: Date?) in at.map { info.modified > $0.addingTimeInterval(SessionLiveness.clockSlack) } ?? false }
                 if let i = updated.subagents.firstIndex(where: { $0.id == info.id }) {
                     if updated.subagents[i].parentId == nil, let parent = info.parentId { updated.subagents[i].parentId = parent }
+                    if updated.subagents[i].state == .stopped, alive, writtenSince(updated.subagents[i].finishedAt) {
+                        updated.subagents[i].state = .running
+                        updated.subagents[i].finishedAt = nil
+                        continue
+                    }
                     guard updated.subagents[i].state == .running, !alive else { continue }
                     updated.subagents[i].state = info.finished ? .done : .stopped
                     updated.subagents[i].activity = nil
                     updated.subagents[i].finishedAt = info.modified
-                } else if alive {
+                } else if alive, !s.wasInterrupted || writtenSince(s.lastEventAt) {
+                    // After Esc, only one that wrote since then is still at work.
                     updated.hiddenAgents.remove(info.id)
                     updated.subagents.append(Subagent(id: info.id, type: info.type, task: info.description, startedAt: info.started,
                                                       parentId: info.parentId))
@@ -804,6 +838,9 @@ public final class SessionStore {
             if var s = sessions[state.sessionId] {
                 guard s.discovered || now.timeIntervalSince(s.lastEventAt) > Self.hookGrace else { continue }
                 if s.discovered {
+                    // Esc while Claude was thinking leaves the prompt as the transcript's last
+                    // message; only a newer one starts the session again.
+                    if s.wasInterrupted, state.phase == .working, (state.lastAt ?? .distantPast) <= s.lastEventAt { continue }
                     let wasWorking = s.status == .working
                     Self.fold(state, into: &s, now: now)
                     if wasWorking, s.status == .done, s.launchedBy == nil {

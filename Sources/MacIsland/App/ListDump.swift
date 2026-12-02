@@ -14,6 +14,7 @@ enum ListDump {
         store.restore(from: IslandController.sessionsFile)
         if prefs.discoverSessions { store.discoverSessionsNow() }
         store.discoverSubagents()
+        store.checkInterrupts()
         let jobs = JobsStore()
         jobs.restore(from: IslandController.jobsSeenFile)
         jobs.restoreReportedCrons(from: IslandController.reportedCronsFile)

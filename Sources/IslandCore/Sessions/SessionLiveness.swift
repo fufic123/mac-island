@@ -15,15 +15,21 @@ public struct ClaudeProcessRecord: Sendable, Equatable {
     public var startedAt: Date?
     /// When the process last rewrote it.
     public var updatedAt: Date?
+    /// "busy" while a turn runs (or work it delegated), "waiting" on a dialog, "idle" at the prompt.
+    public var status: String?
+    /// When `status` last changed.
+    public var statusUpdatedAt: Date?
 
     public init(pid: Int32, sessionId: String, kind: String? = nil, jobId: String? = nil,
-                startedAt: Date? = nil, updatedAt: Date? = nil) {
+                startedAt: Date? = nil, updatedAt: Date? = nil, status: String? = nil, statusUpdatedAt: Date? = nil) {
         self.pid = pid
         self.sessionId = sessionId
         self.kind = kind
         self.jobId = jobId
         self.startedAt = startedAt
         self.updatedAt = updatedAt
+        self.status = status
+        self.statusUpdatedAt = statusUpdatedAt
     }
 
     /// Runs under Claude Code's daemon with no terminal or window of its own.
@@ -57,7 +63,8 @@ public enum ClaudeSessionRegistry {
         let ms = { (key: String) in (json[key] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } }
         return ClaudeProcessRecord(pid: pid, sessionId: id, kind: json["kind"] as? String,
                                    jobId: (json["jobId"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                                   startedAt: ms("startedAt"), updatedAt: ms("updatedAt"))
+                                   startedAt: ms("startedAt"), updatedAt: ms("updatedAt"),
+                                   status: json["status"] as? String, statusUpdatedAt: ms("statusUpdatedAt"))
     }
 }
 

@@ -2,29 +2,33 @@ import Foundation
 
 /// Reads the end of a Claude Code transcript (JSONL under ~/.claude/projects).
 public enum Transcript {
-    /// Whether the latest conversation message is the marker Claude writes when the user presses Esc.
+    /// Whether the latest conversation message is the marker Claude writes when the user presses Esc
+    /// ("[Request interrupted by user]", or "… for tool use" when a tool call was cut off).
+    /// Lines that say nothing about the turn are passed over, as `TranscriptScanner.read` does:
+    /// meta lines, sidechains, and tags Claude Code injects as the user (a <task-notification>
+    /// can land right after the marker).
     public static func endsWithInterrupt(_ path: String) -> Bool {
         guard let handle = FileHandle(forReadingAtPath: path) else { return false }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd(), size > 0 else { return false }
-        let start = size > 65_536 ? size - 65_536 : 0
+        let start = size > 262_144 ? size - 262_144 : 0
         try? handle.seek(toOffset: start)
         guard let data = try? handle.readToEnd() else { return false }
         for line in data.split(separator: UInt8(ascii: "\n")).reversed() {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  let type = obj["type"] as? String
+                  let type = obj["type"] as? String, type == "user" || type == "assistant",
+                  obj["isSidechain"] as? Bool != true,
+                  let message = obj["message"] as? [String: Any]
             else { continue }
-            guard type == "user" || type == "assistant" else { continue }
-            guard type == "user", let message = obj["message"] as? [String: Any] else { return false }
-            let texts: [String]
-            if let text = message["content"] as? String {
-                texts = [text]
-            } else if let parts = message["content"] as? [[String: Any]] {
-                texts = parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-            } else {
-                texts = []
-            }
-            return texts.contains { $0.hasPrefix("[Request interrupted by user") }
+            guard type == "user" else { return false }
+            if obj["isMeta"] as? Bool == true { continue }
+            let parts = message["content"] as? [[String: Any]] ?? []
+            let isToolResult = parts.contains { $0["type"] as? String == "tool_result" }
+            let texts: [String] = (message["content"] as? String).map { [$0] }
+                ?? parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+            if texts.contains(where: { $0.hasPrefix("[Request interrupted by user") }) { return true }
+            if !isToolResult, TranscriptScanner.isInjected(texts) { continue }
+            return false
         }
         return false
     }
