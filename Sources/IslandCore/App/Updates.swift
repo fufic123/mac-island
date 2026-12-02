@@ -98,15 +98,16 @@ public struct ReleaseInfo: Equatable, Sendable {
     }
 
     /// The release's version (tag without its `v`) and its MacIsland.zip download, or nil when
-    /// the JSON isn't a usable release: a draft, no readable tag, or no https zip asset.
+    /// the JSON isn't a usable release: a draft, no readable tag, or no zip asset on an allowed
+    /// GitHub download host (UpdateSecurity.isAllowedDownload).
     public static func parse(_ data: Data) -> ReleaseInfo? {
         guard let release = try? JSONDecoder().decode(Release.self, from: data),
               release.draft != true,
               let version = SemanticVersion(release.tagName),
               let zip = release.assets.first(where: { $0.name == zipAssetName }),
-              let zipURL = URL(string: zip.browserDownloadUrl), zipURL.scheme == "https"
+              let zipURL = URL(string: zip.browserDownloadUrl), UpdateSecurity.isAllowedDownload(zipURL)
         else { return nil }
-        let page = release.htmlUrl.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil } ?? releasesPage
+        let page = release.htmlUrl.flatMap(URL.init(string:)).flatMap { UpdateSecurity.isAllowedPage($0) ? $0 : nil } ?? releasesPage
         return ReleaseInfo(version: version.description, zipURL: zipURL, pageURL: page, notes: release.body ?? "")
     }
 
@@ -201,5 +202,106 @@ public enum UpdateSchedule {
         case true?: interval
         case false?: retryAfterFailure
         }
+    }
+}
+
+/// What an update may be fetched from and what it must be signed as. Everything here fails closed:
+/// anything not positively allowed is refused.
+public enum UpdateSecurity {
+    /// The hosts a release zip may come from, the initial URL and every redirect alike. Matched
+    /// exactly, so `github.com.evil.com` or `evilgithub.com` don't pass.
+    public static let downloadHosts: Set<String> = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+    public static let apiHost = "api.github.com"
+
+    /// The bundle id the update must carry.
+    public static let bundleIdentifier = "com.fufic123.macisland"
+    /// SHA-1 of the "MacIsland Local Signing" certificate that scripts/bundle.sh signs releases with
+    /// (`security find-certificate -c "MacIsland Local Signing" -Z`).
+    public static let signingCertificateSHA1 = "b24f5b09908c5d569812c55bc090576e6b2fdb3e"
+    /// Built into the binary, so a downloaded app must be this app from this certificate whatever
+    /// the running copy says about itself.
+    public static let pinnedRequirement =
+        "identifier \"\(bundleIdentifier)\" and certificate leaf = H\"\(signingCertificateSHA1)\""
+
+    /// An https URL on an exact host from `hosts`, on the default port, without credentials.
+    static func isHTTPS(_ url: URL?, on hosts: Set<String>) -> Bool {
+        guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), hosts.contains(host),
+              components.port == nil || components.port == 443,
+              components.user == nil, components.password == nil
+        else { return false }
+        return true
+    }
+
+    /// The release zip (or a redirect on the way to it) may be downloaded from `url`.
+    public static func isAllowedDownload(_ url: URL?) -> Bool { isHTTPS(url, on: downloadHosts) }
+
+    /// `url` is the GitHub API, where the latest release is looked up.
+    public static func isAllowedAPI(_ url: URL?) -> Bool { isHTTPS(url, on: [apiHost]) }
+
+    /// The release page offered for the manual download.
+    public static func isAllowedPage(_ url: URL?) -> Bool { isHTTPS(url, on: ["github.com"]) }
+
+    /// How the running app is signed, as far as it could be read.
+    public enum RunningSignature: Equatable, Sendable {
+        /// Signed with a certificate; carries its designated requirement, if it could be read.
+        case certificate(designatedRequirement: String?)
+        /// Ad-hoc signed: no certificate, so nothing to hold an update to.
+        case adHoc
+        /// The signing information couldn't be read (the OSStatus of the failure).
+        case unreadable(status: Int32)
+    }
+
+    public enum SignatureDecision: Equatable, Sendable {
+        /// Install only if the update meets every one of these requirements.
+        case verify(requirements: [String])
+        /// Don't install by itself; the manual download is offered instead.
+        case refuse(reason: String)
+    }
+
+    /// What the update's signature is checked against. A build whose own signature is ad-hoc or
+    /// unreadable has no identity to compare with, so it never installs by itself.
+    public static func signatureDecision(for running: RunningSignature) -> SignatureDecision {
+        switch running {
+        case .adHoc:
+            return .refuse(reason: "This copy of Mac Island isn't signed with the release certificate, so it can't verify updates.")
+        case .unreadable(let status):
+            return .refuse(reason: "Couldn't read this app's own signature (\(status)), so the update can't be verified.")
+        case .certificate(let designated):
+            guard let designated, !designated.isEmpty else {
+                return .refuse(reason: "Couldn't read this app's signing requirement, so the update can't be verified.")
+            }
+            return .verify(requirements: designated == pinnedRequirement ? [pinnedRequirement] : [designated, pinnedRequirement])
+        }
+    }
+}
+
+/// The steps of installing an update, in the order they run. The quarantine flag comes off only
+/// once the download is known to be Mac Island at the right version with the right signature.
+public enum UpdateStep: Equatable, Sendable, CaseIterable {
+    case download, unzip, checkBundleIdentifier, checkVersion, checkSignature, removeQuarantine, stage, swap, relaunch
+
+    static let checks: [UpdateStep] = [.checkBundleIdentifier, .checkVersion, .checkSignature]
+
+    /// The order Updater.install runs.
+    public static let plan: [UpdateStep] = [
+        .download, .unzip, .checkBundleIdentifier, .checkVersion, .checkSignature, .removeQuarantine, .stage, .swap, .relaunch,
+    ]
+
+    /// Every check runs, once, after unzipping and before the quarantine flag is removed, and the
+    /// app is staged or swapped only after all of that.
+    public static func isSafe(_ plan: [UpdateStep]) -> Bool {
+        guard Set(plan).count == plan.count,
+              let unzip = plan.firstIndex(of: .unzip),
+              let unquarantine = plan.firstIndex(of: .removeQuarantine),
+              let stage = plan.firstIndex(of: .stage),
+              let swap = plan.firstIndex(of: .swap),
+              let download = plan.firstIndex(of: .download), download < unzip
+        else { return false }
+        for check in checks {
+            guard let i = plan.firstIndex(of: check), unzip < i, i < unquarantine else { return false }
+        }
+        return unquarantine < stage && stage < swap && (plan.firstIndex(of: .relaunch).map { swap < $0 } ?? true)
     }
 }

@@ -75,6 +75,77 @@ func runUpdateChecks() {
           "no write permission is reported with the folder")
     check(UpdatePolicy.installBlocker(bundlePath: app, parentWritable: true) == nil, "a writable install can be replaced")
 
+    // MARK: Where updates may come from
+    let url = { (s: String) in URL(string: s) }
+    check(UpdateSecurity.isAllowedDownload(url("https://github.com/fufic123/mac-island/releases/download/v1/MacIsland.zip"))
+          && UpdateSecurity.isAllowedDownload(url("https://objects.githubusercontent.com/github-production-release-asset/x"))
+          && UpdateSecurity.isAllowedDownload(url("https://release-assets.githubusercontent.com/github-production-release-asset/x"))
+          && UpdateSecurity.isAllowedDownload(url("https://GitHub.com/a")), "GitHub's download hosts are allowed")
+    check(!UpdateSecurity.isAllowedDownload(url("http://github.com/fufic123/mac-island/releases/download/v1/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("ftp://github.com/x")), "a download not over https is refused")
+    check(!UpdateSecurity.isAllowedDownload(url("https://example.com/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("https://raw.githubusercontent.com/x"))
+          && !UpdateSecurity.isAllowedDownload(url("https://api.github.com/x")), "a download from another host is refused")
+    check(!UpdateSecurity.isAllowedDownload(url("https://github.com.evil.com/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("https://evilgithub.com/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("https://evil.com/github.com/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("https://github.com@evil.com/MacIsland.zip"))
+          && !UpdateSecurity.isAllowedDownload(url("https://objects.githubusercontent.com.evil.com/x")),
+          "lookalike hosts are refused")
+    check(!UpdateSecurity.isAllowedDownload(url("https://user:pw@github.com/x"))
+          && !UpdateSecurity.isAllowedDownload(url("https://github.com:8443/x"))
+          && !UpdateSecurity.isAllowedDownload(nil), "credentials, odd ports and a missing URL are refused")
+    check(variant { $0["assets"] = [["name": "MacIsland.zip", "browser_download_url": "https://github.com.evil.com/MacIsland.zip"]] } == nil,
+          "a release whose zip is off GitHub is ignored")
+    check(variant { $0["html_url"] = "https://evil.com/download" }?.pageURL == ReleaseInfo.releasesPage,
+          "a release page off GitHub falls back to the releases page")
+    check(UpdateSecurity.isAllowedAPI(ReleaseInfo.latestAPI)
+          && !UpdateSecurity.isAllowedAPI(url("http://api.github.com/repos/x"))
+          && !UpdateSecurity.isAllowedAPI(url("https://api.github.com.evil.com/repos/x"))
+          && !UpdateSecurity.isAllowedAPI(url("https://github.com/repos/x")), "only GitHub's API is asked for releases")
+
+    // MARK: Whose signature an update must carry
+    let pinned = UpdateSecurity.pinnedRequirement
+    check(pinned == #"identifier "com.fufic123.macisland" and certificate leaf = H"b24f5b09908c5d569812c55bc090576e6b2fdb3e""#,
+          "the pinned requirement is the bundle id and the release certificate")
+    check(UpdateSecurity.signatureDecision(for: .certificate(designatedRequirement: pinned)) == .verify(requirements: [pinned]),
+          "a release build checks the update against the pinned requirement")
+    check(UpdateSecurity.signatureDecision(for: .certificate(designatedRequirement: "identifier \"x\""))
+          == .verify(requirements: ["identifier \"x\"", pinned]), "another certificate's build needs its own and the pinned one")
+    func refuses(_ s: UpdateSecurity.RunningSignature) -> Bool {
+        if case .refuse = UpdateSecurity.signatureDecision(for: s) { return true }
+        return false
+    }
+    check(refuses(.adHoc), "an ad-hoc build refuses to install by itself")
+    check(refuses(.unreadable(status: -67062)), "a build whose signature can't be read refuses, not treated as ad-hoc")
+    check(refuses(.certificate(designatedRequirement: nil)) && refuses(.certificate(designatedRequirement: "")),
+          "a missing designated requirement refuses")
+    if case .refuse(let reason) = UpdateSecurity.signatureDecision(for: .adHoc) {
+        let gate = UpdateGate.decide(current: "0.3.23", latest: "0.3.24", isInstalling: false, error: reason)
+        check(gate == .failed(version: "0.3.24", message: reason) && gate.blocksIsland,
+              "a refused install shows Update failed and keeps the gate")
+    }
+
+    // MARK: Install order
+    check(UpdateStep.isSafe(UpdateStep.plan), "the install plan checks everything before un-quarantining")
+    let plan = UpdateStep.plan
+    let q = plan.firstIndex(of: .removeQuarantine)!
+    check([UpdateStep.checkBundleIdentifier, .checkVersion, .checkSignature].allSatisfy { plan.firstIndex(of: $0)! < q },
+          "bundle id, version and signature are checked before the quarantine flag comes off")
+    func moved(_ step: UpdateStep, before other: UpdateStep) -> [UpdateStep] {
+        var p = plan.filter { $0 != step }
+        p.insert(step, at: p.firstIndex(of: other)!)
+        return p
+    }
+    check(!UpdateStep.isSafe(moved(.removeQuarantine, before: .checkSignature))
+          && !UpdateStep.isSafe(moved(.removeQuarantine, before: .checkBundleIdentifier))
+          && !UpdateStep.isSafe(moved(.removeQuarantine, before: .unzip)), "un-quarantining before a check is unsafe")
+    check(!UpdateStep.isSafe(plan.filter { $0 != .checkSignature }) && !UpdateStep.isSafe(plan.filter { $0 != .checkVersion }),
+          "a plan missing a check is unsafe")
+    check(!UpdateStep.isSafe(moved(.stage, before: .checkSignature)) && !UpdateStep.isSafe(moved(.swap, before: .removeQuarantine)),
+          "staging or swapping before the checks is unsafe")
+    check(!UpdateStep.isSafe(plan + [.checkSignature]) && !UpdateStep.isSafe([]), "duplicate or empty plans are unsafe")
+
     // MARK: How often
     check(UpdateSchedule.interval == 6 * 60 * 60, "updates are checked every 6 hours")
     check(UpdateSchedule.delay(lastCheckSucceeded: nil) <= 60, "the first check runs right after launch")
