@@ -1,0 +1,49 @@
+[
+ {
+  "args": [
+   "/bin/zsh",
+   "-c",
+   "source /Users/me/.claude/shell-snapshots/snapshot-zsh-1796305306762-24xn1c.sh 2>/dev/null || true && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'sleep 20' < /dev/null && pwd -P >| /tmp/claude-15b2-cwd"
+  ],
+  "command": "sleep 20"
+ },
+ {
+  "args": [
+   "/bin/zsh",
+   "-c",
+   "source /Users/me/.claude/shell-snapshots/snapshot-zsh-1796305306762-24xn1c.sh 2>/dev/null || true && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'cd ~/Projects/mac-island && ./scripts/release.sh v0.3.30; gh auth switch -u someone' < /dev/null && pwd -P >| /tmp/claude-15b2-cwd"
+  ],
+  "command": "cd ~/Projects/mac-island && ./scripts/release.sh v0.3.30; gh auth switch -u someone"
+ },
+ {
+  "args": [
+   "/bin/zsh",
+   "-c",
+   "source /Users/me/.claude/shell-snapshots/snapshot-zsh-1796305306762-24xn1c.sh 2>/dev/null || true && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'echo '\\''hi there'\\'' | wc -c' < /dev/null && pwd -P >| /tmp/claude-15b2-cwd"
+  ],
+  "command": "echo 'hi there' | wc -c"
+ },
+ {
+  "args": [
+   "/bin/bash",
+   "/Users/me/.mac-island/hook.sh",
+   "--await-reply"
+  ],
+  "command": null
+ },
+ {
+  "args": [
+   "/bin/zsh",
+   "-c",
+   "ls -la"
+  ],
+  "command": null
+ },
+ {
+  "args": [
+   "/bin/zsh",
+   "-l"
+  ],
+  "command": null
+ }
+]

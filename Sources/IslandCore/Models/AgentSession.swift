@@ -73,6 +73,34 @@ public struct PendingAgentTask: Sendable, Codable {
     public var type: String?
 }
 
+/// A "!" command (bash mode) run in a session, and what the session showed before it. It isn't a
+/// turn of Claude's: while it runs the session shows as working on it, and once it ends the
+/// session goes back to how it was. Claude Code then hands the output to Claude, whose short
+/// reply ends with a Stop; that Stop leaves the session as it was too (no unread finish).
+public struct ShellRun: Sendable, Codable {
+    public let command: ShellCommand
+    /// When the command was seen to have finished; nil while it runs.
+    public var endedAt: Date?
+    public let prior: Prior
+
+    /// The session as it was before the command.
+    public struct Prior: Sendable, Codable {
+        public var status: SessionStatus
+        public var activity: String?
+        public var turnStartedAt: Date?
+        public var finishedAt: Date?
+        public var seenAt: Date?
+        public var lastTurnDuration: TimeInterval?
+        public var lastMessage: String?
+        public var wasInterrupted: Bool
+    }
+
+    public init(command: ShellCommand, prior: Prior) {
+        self.command = command
+        self.prior = prior
+    }
+}
+
 public struct AgentSession: Identifiable, Sendable, Codable {
     public let id: String
     public var cwd: String?
@@ -153,6 +181,10 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Found from its transcript rather than hook events; its status is read from the transcript
     /// until a hook event arrives.
     public var discovered = false
+    /// A "!" command the user runs in the session's prompt (see ShellRun).
+    public var shellRun: ShellRun?
+    /// A "!" command is running: the session shows as working on it.
+    public var isRunningShell: Bool { shellRun.map { $0.endedAt == nil } ?? false }
 
     public init(id: String, startedAt: Date, lastEventAt: Date) {
         self.id = id

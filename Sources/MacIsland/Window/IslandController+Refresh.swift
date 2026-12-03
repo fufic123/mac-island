@@ -105,6 +105,13 @@ extension IslandController {
             let recordChanged = changed.map { paths in paths.contains { p in records.contains { p.hasPrefix($0) } } } ?? true
             if sources.contains(.sessions), recordChanged, store.isAnyWorking { scheduleInterruptRecheck() }
         }
+        // A "!" command shows only as its process record turning busy and the shell it runs in;
+        // it ends with its output written to the transcript (and the record changing again).
+        if sources.contains(.sessions) || pass.isSafety {
+            store.checkShellCommandsInBackground()
+        } else if sources.contains(.projects), store.isAnyRunningShell {
+            store.checkShellCommandsInBackground(everything: false)
+        }
         if sources.contains(.projects) {
             store.refreshCosts(changed: changed)
         }
@@ -184,6 +191,8 @@ extension IslandController {
             lastJobPrefs = jobPrefs
         }
         if store.hasDeadProcess() { noteChange(.sessions, paths: []) }
+        // A running "!" command's end, should no file event tell of it.
+        if store.isAnyRunningShell { store.checkShellCommandsInBackground(everything: false) }
         // Read marks made in the island; written only if they changed.
         scheduleSave()
         updateHover()

@@ -190,6 +190,27 @@ public final class SessionStore {
             sessions[p.sessionId] = s
             return
         }
+        if s.shellRun != nil, p.agentId == nil {
+            switch p.hookEventName {
+            case "Stop":
+                // Claude's reply to a "!" command's output: no turn of the user's, so the session
+                // stays as it was before the command, not an unread finish.
+                if let run = s.shellRun { Self.restore(run.prior, into: &s) }
+                s.shellRun = nil
+                sessions[p.sessionId] = s
+                log.info("\(s.projectName, privacy: .private) shell command answered; back to \(String(describing: s.status), privacy: .public)")
+                return
+            case "Notification" where s.isRunningShell && Self.isIdlePrompt(p):
+                // The prompt is free while the command runs; that's no Esc.
+                sessions[p.sessionId] = s
+                return
+            case "UserPromptSubmit", "PreToolUse", "PermissionRequest":
+                // Real work starts: a turn of its own.
+                s.shellRun = nil
+            default:
+                break
+            }
+        }
         if ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest"].contains(p.hookEventName) {
             s.wasInterrupted = false
         }
@@ -421,7 +442,8 @@ public final class SessionStore {
     }
 
     private func interruptProbes() -> [InterruptProbe] {
-        sessions.values.filter { $0.status == .working || $0.status.needsAttention }.map {
+        // A "!" command isn't a turn: no Esc to look for while it runs.
+        sessions.values.filter { ($0.status == .working || $0.status.needsAttention) && !$0.isRunningShell }.map {
             InterruptProbe(id: $0.id, path: $0.transcriptPath, pid: $0.pid, working: $0.status == .working,
                            turnStartedAt: $0.turnStartedAt, lastEventAt: $0.lastEventAt, checked: transcriptChecked[$0.id])
         }
@@ -452,7 +474,7 @@ public final class SessionStore {
     /// Folds the verdicts in, skipping a session whose turn changed while they were read.
     private func applyInterrupts(_ verdicts: [InterruptVerdict], now: Date) {
         for v in verdicts {
-            guard let s = sessions[v.id], s.turnStartedAt == v.turnStartedAt else { continue }
+            guard let s = sessions[v.id], s.turnStartedAt == v.turnStartedAt, !s.isRunningShell else { continue }
             if let checked = v.checked { transcriptChecked[v.id] = checked }
             if v.interrupted, s.status == .working || s.status.needsAttention { markInterrupted(v.id, now: now) }
         }
@@ -487,6 +509,143 @@ public final class SessionStore {
         s.lastEventAt = now
         sessions[id] = s
         log.info("\(s.projectName, privacy: .private) \(byUser ? "interrupted by the user" : "stopped on an API error", privacy: .public)")
+    }
+
+    // MARK: "!" commands
+
+    /// How long after a "!" command ends Claude's reply to its output may take to end (with a
+    /// Stop that leaves the session as it was).
+    nonisolated public static let shellReplyWindow: TimeInterval = 2 * 60
+
+    /// Lists the shells the given Claude processes run commands in; replaced in checks.
+    @ObservationIgnored public var shellProbe: @Sendable (Set<Int32>) -> [ShellCommand] = { ShellCommands.running(under: $0) }
+
+    /// A session runs a "!" command right now.
+    public var isAnyRunningShell: Bool { sessions.values.contains(where: \.isRunningShell) }
+
+    /// "!" commands send no hook event and reach the transcript only once they've finished; what
+    /// shows is Claude Code's process record turning "busy" with no turn under way, and the shell
+    /// it started for the command. A session not at work whose record is busy, with a Claude Code
+    /// shell started after the session's last event (so not one a tool call of Claude's started),
+    /// is running that command; once the shell has exited, the session is back as it was.
+    /// `everything`: also look for new commands, else only whether the running ones have ended.
+    public func checkShellCommands(now: Date = .now, everything: Bool = true) {
+        let probes = shellProbes(everything: everything, now: now)
+        applyShells(Self.judgeShells(probes, processRecord: processRecord, shells: shellProbe), now: now)
+    }
+
+    /// The same, with the record reads and the process listing off the main thread.
+    public func checkShellCommandsInBackground(now: Date = .now, everything: Bool = true) {
+        guard !shellCheckRunning else { shellAgain = shellAgain || everything; shellAgainPending = true; return }
+        let probes = shellProbes(everything: everything, now: now)
+        guard !probes.isEmpty else { return }
+        shellCheckRunning = true
+        let record = processRecord, shells = shellProbe
+        Task.detached(priority: .utility) {
+            let verdicts = Self.judgeShells(probes, processRecord: record, shells: shells)
+            await MainActor.run {
+                self.gate.run {
+                    self.shellCheckRunning = false
+                    self.applyShells(verdicts, now: .now)
+                    if self.shellAgainPending {
+                        let all = self.shellAgain
+                        self.shellAgainPending = false
+                        self.shellAgain = false
+                        self.checkShellCommandsInBackground(everything: all)
+                    }
+                }
+            }
+        }
+    }
+
+    @ObservationIgnored private var shellCheckRunning = false
+    @ObservationIgnored private var shellAgain = false
+    @ObservationIgnored private var shellAgainPending = false
+
+    struct ShellProbe: Sendable {
+        let id: String
+        let pid: Int32
+        let lastEventAt: Date
+        /// The command it's known to run.
+        let running: ShellCommand?
+    }
+
+    enum ShellVerdict: Sendable {
+        case started(String, ShellCommand)
+        case ended(String, ShellCommand)
+    }
+
+    private func shellProbes(everything: Bool, now: Date) -> [ShellProbe] {
+        // A finished command whose reply never came (an older Claude Code asks for none).
+        for (id, s) in sessions {
+            if let ended = s.shellRun?.endedAt, now.timeIntervalSince(ended) > Self.shellReplyWindow { sessions[id]?.shellRun = nil }
+        }
+        return sessions.values.compactMap { s in
+            guard let pid = s.pid, s.launchedBy == nil, !s.isBackgroundJob else { return nil }
+            if s.isRunningShell { return ShellProbe(id: s.id, pid: pid, lastEventAt: s.lastEventAt, running: s.shellRun?.command) }
+            guard everything, s.status != .working, !s.status.needsAttention else { return nil }
+            return ShellProbe(id: s.id, pid: pid, lastEventAt: s.lastEventAt, running: nil)
+        }
+    }
+
+    nonisolated static func judgeShells(_ probes: [ShellProbe], processRecord: (Int32) -> ClaudeProcessRecord?,
+                                        shells list: (Set<Int32>) -> [ShellCommand]) -> [ShellVerdict] {
+        // Only a busy process can be running a command: one small file read per idle session, and
+        // processes are listed only when one is.
+        let looked = probes.filter { p in
+            p.running != nil || processRecord(p.pid).map { $0.sessionId == p.id && $0.status == "busy" } == true
+        }
+        guard !looked.isEmpty else { return [] }
+        let shells = list(Set(looked.map(\.pid)))
+        return looked.compactMap { p in
+            if let running = p.running {
+                let alive = shells.contains { $0.pid == running.pid && abs($0.startedAt.timeIntervalSince(running.startedAt)) < 1 }
+                return alive ? nil : .ended(p.id, running)
+            }
+            // Claude's own tool calls start their shells before the events that follow them.
+            let newest = shells.filter { $0.parentPid == p.pid && $0.startedAt > p.lastEventAt }.max { $0.startedAt < $1.startedAt }
+            return newest.map { .started(p.id, $0) }
+        }
+    }
+
+    private func applyShells(_ verdicts: [ShellVerdict], now: Date) {
+        for verdict in verdicts {
+            switch verdict {
+            case let .started(id, command):
+                guard var s = sessions[id], !s.isRunningShell, s.status != .working, !s.status.needsAttention,
+                      command.startedAt > s.lastEventAt else { continue }
+                // A second command before the first one's reply: the session as it was before both.
+                let prior = s.shellRun?.prior ?? ShellRun.Prior(
+                    status: s.status, activity: s.activity, turnStartedAt: s.turnStartedAt, finishedAt: s.finishedAt,
+                    seenAt: s.seenAt, lastTurnDuration: s.lastTurnDuration, lastMessage: s.lastMessage, wasInterrupted: s.wasInterrupted)
+                s.shellRun = ShellRun(command: command, prior: prior)
+                s.status = .working
+                s.activity = "Running shell command: " + (ToolDescriber.firstLine(command.command, limit: 40) ?? command.command)
+                s.turnStartedAt = command.startedAt
+                s.finishedAt = nil
+                s.wasInterrupted = false
+                sessions[id] = s
+                log.info("\(s.projectName, privacy: .private) runs a shell command")
+            case let .ended(id, command):
+                guard var s = sessions[id], s.isRunningShell, let run = s.shellRun, run.command == command else { continue }
+                Self.restore(run.prior, into: &s)
+                s.shellRun?.endedAt = now
+                sessions[id] = s
+                log.info("\(s.projectName, privacy: .private) shell command ended; back to \(String(describing: s.status), privacy: .public)")
+            }
+        }
+    }
+
+    private static func restore(_ prior: ShellRun.Prior, into s: inout AgentSession) {
+        s.status = prior.status
+        s.activity = prior.activity
+        s.turnStartedAt = prior.turnStartedAt
+        s.finishedAt = prior.finishedAt
+        // Seen while the command ran, or since: stays seen.
+        s.seenAt = [s.seenAt, prior.seenAt].compactMap { $0 }.max()
+        s.lastTurnDuration = prior.lastTurnDuration
+        s.lastMessage = prior.lastMessage
+        s.wasInterrupted = prior.wasInterrupted
     }
 
     private static func isIdlePrompt(_ p: ClaudeHookPayload) -> Bool {
@@ -1041,7 +1200,7 @@ public final class SessionStore {
         // gone without a live process, idle with one.
         let scanned = Set(states.map(\.sessionId))
         let livePids = Set(processes.map(\.pid))
-        for (id, s) in sessions where s.discovered && !scanned.contains(id) {
+        for (id, s) in sessions where s.discovered && !scanned.contains(id) && !s.isRunningShell {
             if s.pid.map({ !livePids.contains($0) }) ?? true {
                 sessions[id] = nil
                 ended[id] = now
@@ -1054,6 +1213,19 @@ public final class SessionStore {
         for state in states {
             guard dismissed[state.sessionId] == nil, ended[state.sessionId] == nil else { continue }
             if var s = sessions[state.sessionId] {
+                if let run = s.shellRun {
+                    // A "!" command, and Claude's reply to its output, aren't a turn: only a prompt
+                    // typed since starts one. Once the reply is written, the command is over
+                    // (for a session with hooks, its Stop says so).
+                    guard let prompt = state.lastPromptAt, prompt > run.command.startedAt else {
+                        if s.discovered, run.endedAt != nil, state.phase != .working, let at = state.lastAt, at > run.command.startedAt {
+                            sessions[state.sessionId]?.shellRun = nil
+                        }
+                        continue
+                    }
+                    s.shellRun = nil
+                    if s.isRunningShell { Self.restore(run.prior, into: &s) }
+                }
                 guard s.discovered || now.timeIntervalSince(s.lastEventAt) > Self.hookGrace else { continue }
                 if s.discovered {
                     // Esc while Claude was thinking leaves the prompt as the transcript's last
