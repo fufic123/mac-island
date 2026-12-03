@@ -65,6 +65,8 @@ enum DemoData {
         let (jobs, snapshot) = jobsSnapshot()
         let store = emptyJobsStore()
         store.load(jobs: jobs, snapshot: snapshot)
+        // The CI cron's earlier run today was read.
+        store.markSeen("run:local_r0000007-0000-4000-8000-000000000000")
         return store
     }
 
@@ -159,6 +161,11 @@ enum DemoData {
                     edge: at(-3, 8) - 300, turns: 2, task: "triage"),
             session("r0000005", .code, "Morning inbox triage", created: at(-2, 8), activity: at(-2, 8) - 260,
                     edge: at(-2, 8) - 260, turns: 2, task: "triage"),
+            // Today: the CI cron's last two runs, the newer one not read yet.
+            session("r0000006", .cli, "Check CI for flaky tests", created: 3000, activity: 2860, edge: 2860, turns: 1,
+                    task: "/Users/me/api#3f9a1c2e"),
+            session("r0000007", .cli, "Check CI for flaky tests", created: 10200, activity: 10105, edge: 10105, turns: 1,
+                    task: "/Users/me/api#3f9a1c2e"),
         ]
         var runs = sessions
         runs[7].needsInput = false

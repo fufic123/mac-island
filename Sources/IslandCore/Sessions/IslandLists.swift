@@ -54,7 +54,7 @@ public struct SubagentTree: Sendable {
 public struct IslandRow: Sendable, Equatable {
     /// The page: Code, Desktop or Jobs.
     public let page: String
-    /// The section or group on the page: "Running", "No parent", "Unread", "Upcoming", …
+    /// The section or group on the page: "Running", "No parent", "Today", "Upcoming", …
     public let group: String
     /// session, subagent, job, cowork, chat, run or task.
     public let kind: String
@@ -122,7 +122,7 @@ public enum IslandLists {
             rows.append(row(item, page: "Desktop", group: "Desktop"))
         }
         let page = jobs.page(at: now)
-        for (group, runs) in [("Action required", page.waiting), ("Unread", page.unread), ("Running now", page.running), ("Recent runs", page.recent)] {
+        for (group, runs) in [("Action required", page.waiting), ("Today", page.today), ("Running now", page.running), ("Earlier", page.earlier)] {
             for run in runs { rows.append(IslandRow(page: "Jobs", group: group, kind: "run", id: run.id, identities: identities(of: run))) }
         }
         for task in page.upcoming + page.paused {

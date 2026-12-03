@@ -19,6 +19,14 @@ public enum JobClick: Equatable, Sendable {
     case showJobs
     /// Nowhere to open it: says so (what, why).
     case cantOpen(String, String)
+
+    /// The click goes to Claude rather than showing something in the island.
+    public var leavesIsland: Bool {
+        switch self {
+        case .open, .cantOpen: true
+        default: false
+        }
+    }
 }
 
 public enum JobClicks {

@@ -43,6 +43,9 @@ public final class SessionStore {
     @ObservationIgnored private var dailyCostCheckedAt: Date = .distantPast
     /// All conversations' cost today at API prices.
     public private(set) var todayCost: Double?
+
+    /// Sets today's total by hand, for demo screenshots and checks.
+    public func setTodayCost(_ usd: Double?) { todayCost = usd }
     /// Sessions that ended or whose process died, so transcript discovery doesn't bring them back.
     @ObservationIgnored private var ended: [String: Date] = [:]
     @ObservationIgnored private var discoveryRunning = false

@@ -3,9 +3,10 @@ import IslandCore
 
 /// Jobs: recurring scheduled tasks from every source (Claude Desktop's Code tab, Cowork, Claude
 /// Code crons), each with a small badge for its source. A week strip of past results and upcoming
-/// runs always sits on top. Under it what needs the person: runs waiting for them, finished runs
-/// not opened yet, then what runs now; then what's next (folded by default, paused jobs dimmed),
-/// and the latest run already read of a few jobs, one each (both as set in Settings). One-off tasks are reminders, not jobs, and stay out.
+/// runs always sits on top. Under it: runs waiting for the person, today's runs (unread first),
+/// what runs now, earlier runs (unread first, then the latest of a few jobs, as set in Settings),
+/// and last what's due (folded by default, paused jobs dimmed). Finished runs are drawn as
+/// finished sessions are on the Code page. One-off tasks are reminders, not jobs, and stay out.
 struct ScheduledPage: View {
     let model: IslandModel
     let now: Date
@@ -26,8 +27,7 @@ struct ScheduledPage: View {
             if let picked {
                 dayView(picked)
             } else {
-                lists(waiting: jobsPage.waiting, unread: jobsPage.unread, running: jobsPage.running,
-                      upcoming: jobsPage.upcoming, paused: jobsPage.paused, recent: jobsPage.recent)
+                lists(jobsPage)
             }
         }
     }
@@ -42,10 +42,15 @@ struct ScheduledPage: View {
         model.perform(model.click(.row, run: run), run: run)
     }
 
+    /// Top to bottom: what waits for you, today's runs (unread first), what runs now, earlier
+    /// runs (unread first), then what's due, folded (see JobsStore.page and JobsPage.sections).
     @ViewBuilder
-    private func lists(waiting: [DesktopSession], unread: [DesktopSession], running: [DesktopSession],
-                       upcoming: [ScheduledTask], paused: [ScheduledTask], recent: [DesktopSession]) -> some View {
+    private func lists(_ page: JobsPage) -> some View {
         let prefs = model.prefs
+        let unread = Set(page.unread.map(\.id))
+        // Earlier runs not read yet show even with Recent runs off in Settings.
+        let earlier = prefs.showRecentRuns ? page.earlier : page.earlier.filter { unread.contains($0.id) }
+        let earlierUnread = page.earlier.filter { unread.contains($0.id) }.count
         Group {
             if model.jobs.blockedFolder != nil {
                 // macOS keeps the island out of Claude Desktop's folder: say so, not an empty page.
@@ -56,33 +61,46 @@ struct ScheduledPage: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
             }
-            if !waiting.isEmpty {
+            if !page.waiting.isEmpty {
                 section("Action required", color: Crystal.amberText)
-                ShowMoreList(model: model, key: "jobs.waiting", items: waiting) { runRow($0) }
+                ShowMoreList(model: model, key: "jobs.waiting", items: page.waiting) { runRow($0) }
             }
-            if !unread.isEmpty {
-                section("Unread", color: Crystal.amethystText)
-                ShowMoreList(model: model, key: "jobs.unread", items: unread) { unreadRow($0) }
+            if !page.today.isEmpty {
+                section("Today", color: Crystal.amethystText)
+                ShowMoreList(model: model, key: "jobs.today", items: page.today) { finishedRow($0, unread: unread.contains($0.id)) }
             }
-            if !running.isEmpty {
+            if !page.running.isEmpty {
                 section("Running now", color: Crystal.emerald)
-                ShowMoreList(model: model, key: "jobs.running", items: running) { runRow($0) }
+                ShowMoreList(model: model, key: "jobs.running", items: page.running) { runRow($0) }
             }
-            if prefs.showUpcoming, !upcoming.isEmpty || !paused.isEmpty {
-                DisclosureSection(header: upcomingToggle(count: upcoming.count + paused.count,
-                                                         next: upcoming.first?.nextRun(after: now))) {
+            if !earlier.isEmpty {
+                section("Earlier", color: Crystal.secondary)
+                // Unread ones and as many read ones as Settings say; the rest a click away.
+                ShowMoreList(model: model, key: "jobs.recent", items: earlier, limit: earlierUnread + prefs.recentRunsCount) {
+                    finishedRow($0, unread: unread.contains($0.id))
+                }
+            }
+            if prefs.showUpcoming, !page.upcoming.isEmpty || !page.paused.isEmpty {
+                DisclosureSection(header: upcomingToggle(count: page.upcoming.count + page.paused.count,
+                                                         next: page.upcoming.first?.nextRun(after: now))) {
                     // Paused jobs last, dimmed.
-                    ShowMoreList(model: model, key: "jobs.upcoming", items: upcoming + paused) {
+                    ShowMoreList(model: model, key: "jobs.upcoming", items: page.upcoming + page.paused) {
                         taskRow($0).opacity($0.enabled ? 1 : 0.6)
                     }
                 }
             }
-            if prefs.showRecentRuns, !recent.isEmpty {
-                section("Recent runs", color: Crystal.secondary)
-                // As many as Settings say, the rest a click away.
-                ShowMoreList(model: model, key: "jobs.recent", items: recent, limit: prefs.recentRunsCount) { pastRow($0) }
-            }
         }
+    }
+
+    /// A finished or stopped run, drawn as a finished session is on the Code page (same row,
+    /// glyph, hover, ✕ → Remove): amethyst until read. A click opens its report here, or Claude
+    /// when its result is only there.
+    private func finishedRow(_ run: DesktopSession, unread: Bool) -> some View {
+        let id = "run:\(run.id)"
+        let look = RowLook.run(run, task: model.jobs.task(run.scheduledTaskId), unread: unread,
+                               opensInClaude: model.click(.row, run: run).leavesIsland, now: now)
+        return ListRow(id: id, look: look, isHovered: model.hoveredSessionId == id, onTap: { open(run) },
+                       removal: RowRemoval(model: model, id: id) { model.jobs.dismiss(id) })
     }
 
     /// Row id the day view's back button reports for hover highlighting.
@@ -236,32 +254,6 @@ struct ScheduledPage: View {
         }
     }
 
-    /// A finished run not opened yet: its result and when, bright until it's read. Tapping it
-    /// opens its response, which reads it.
-    private func unreadRow(_ run: DesktopSession) -> some View {
-        let status = run.status(at: now)
-        let task = model.jobs.task(run.scheduledTaskId)
-        let id = "run:\(run.id)"
-        let at = run.lastActivityAt ?? run.createdAt ?? now
-        return ItemRow(
-            id: id,
-            title: task?.name ?? run.displayTitle,
-            badge: (task?.source ?? run.source).badge,
-            richSubtitle: Text(ScheduleFormat.result(status).capitalized).foregroundColor(ScheduleFormat.color(status))
-                + Text(" · \(Moment.when(at, now: now))"),
-            time: ScheduleFormat.duration(run, now: now),
-            height: 46,
-            isHovered: model.hoveredSessionId == id,
-            onTap: { open(run) }
-        ) {
-            if status == .finished {
-                Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
-            } else {
-                DesktopGlyph(status: status)
-            }
-        }
-    }
-
     private func taskRow(_ task: ScheduledTask) -> some View {
         let id = "task:\(task.id)"
         let next = task.nextRun(after: now)
@@ -295,11 +287,6 @@ struct ScheduledPage: View {
         guard let lastRun else { return base }
         let status = lastRun.status(at: now)
         return base + Text(", ") + Text(ScheduleFormat.result(status)).foregroundColor(ScheduleFormat.color(status))
-    }
-
-    /// A run already read; tapping it opens its response again.
-    private func pastRow(_ run: DesktopSession) -> some View {
-        RunLine(model: model, run: run, now: now)
     }
 }
 

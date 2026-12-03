@@ -70,9 +70,13 @@ struct IslandView: View {
         .onPreferenceChange(PanelBodyHeightKey.self) { height in
             MainActor.assumeIsolated { model.panelBodyHeight = height }
         }
+        .onPreferenceChange(PanelFooterHeightKey.self) { height in
+            MainActor.assumeIsolated { if model.panelFooterHeight != height { model.panelFooterHeight = height } }
+        }
         .animation(model.isExpanded ? Crystal.expand : Crystal.collapse, value: model.isExpanded)
         .animation(Crystal.expand, value: model.peek)
         .animation(Crystal.expand, value: model.panelBodyHeight)
+        .animation(Crystal.expand, value: model.panelFooterHeight)
         .animation(Crystal.expand, value: model.showsBar)
         .foregroundStyle(Crystal.text)
         // Rebuild everything when the design changes, so every token is read afresh.

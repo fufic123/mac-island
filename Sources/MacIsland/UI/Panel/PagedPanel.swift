@@ -29,13 +29,27 @@ struct PagedPanel: View {
                 MeasuredScroll {
                     page(.code)
                         .padding(.horizontal, Self.inset)
-                        .padding(.bottom, 14)
+                        .padding(.bottom, Self.bottomPadding)
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
             } else {
                 dots(pages: pages, index: index)
                 strip(pages: pages, index: index)
             }
+            // One footer for every page, outside the strip: it doesn't slide or re-render with a
+            // swipe, and the page above scrolls clear of it.
+            PanelFooterView(footer: Self.footer(model: model, now: now))
+                .equatable()
         }
+    }
+
+    /// Room under a page's last row; the footer brings its own.
+    static let bottomPadding: CGFloat = 8
+
+    /// The footer every page shows: the same value whichever page is current.
+    static func footer(model: IslandModel, now: Date) -> PanelFooter {
+        PanelFooter.make(limits: model.limits, todayCost: model.store.todayCost,
+                         showLimits: model.prefs.showLimits, showCost: model.prefs.showCost, now: now)
     }
 
     /// The notch row: the page's name in the left ear, a short count in the right one. Both
@@ -91,7 +105,7 @@ struct PagedPanel: View {
                         page(p)
                     }
                     .padding(.horizontal, Self.inset)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, Self.bottomPadding)
                 }
                 .frame(width: Self.pageWidth)
                 // Only the page shown sizes the island and takes the cursor.

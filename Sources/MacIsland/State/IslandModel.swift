@@ -228,6 +228,8 @@ final class IslandModel {
     static let removeRevealWidth: CGFloat = 96
     /// Natural height of the open panel's scrollable body.
     var panelBodyHeight: CGFloat = 0
+    /// Height of the list's footer (limits, today's total) under the body; 0 where none shows.
+    var panelFooterHeight: CGFloat = 0
     /// Session opened in detail (last message and reply), nil for the list.
     var selectedSessionId: String? {
         didSet {
@@ -618,13 +620,13 @@ final class IslandModel {
     }
 
     var panelSize: CGSize {
-        let height = notchHeight + max(panelBodyHeight, heldBodyHeight, 40)
+        let height = notchHeight + max(panelBodyHeight, heldBodyHeight, 40) + panelFooterHeight
         return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
     }
 
     /// The open panel at its current page's own height, ignoring a held height.
     var naturalPanelSize: CGSize {
-        let height = notchHeight + max(panelBodyHeight, 40)
+        let height = notchHeight + max(panelBodyHeight, 40) + panelFooterHeight
         return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
     }
 

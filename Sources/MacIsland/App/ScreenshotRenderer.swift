@@ -12,6 +12,10 @@ enum ScreenshotRenderer {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Load the saved preferences first: they set the design, which each pass then overrides.
         let saved = Preferences.shared.design
+        // Today's total shows in the footer shots; the setting goes back as it was.
+        let savedShowCost = Preferences.shared.showCost
+        if !savedShowCost { Preferences.shared.showCost = true }
+        defer { if Preferences.shared.showCost != savedShowCost { Preferences.shared.showCost = savedShowCost } }
         for design in Design.allCases {
             Theme.design = design
             var all = shots()
@@ -78,13 +82,19 @@ enum ScreenshotRenderer {
         var shots: [Shot] = []
 
         let list = DemoData.demoStore()
-        let listModel = expanded(list)
-        listModel.limits = UsageLimits(
-            fiveHour: .init(usedPercent: 64, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
-            sevenDay: .init(usedPercent: 23, resetsAt: now.addingTimeInterval(4 * 86400 + 3 * 3600)),
-            updatedAt: now
-        )
+        let listModel = withFooter(expanded(list))
         shots.append(Shot(name: "feature-sessions", model: listModel))
+        // The same footer on every page: Code, Desktop and Jobs, all with the same jobs.
+        for page in PanelPage.allCases {
+            let model = withFooter(expanded(DemoData.demoStore(), jobs: DemoData.demoJobs()))
+            model.page = page
+            shots.append(Shot(name: "footer-\(page.rawValue)", model: model))
+        }
+        // A finished run hovered on Jobs: the session row's hint, ↩ and ✕.
+        let hoverRun = withFooter(expanded(DemoData.demoStore(), jobs: DemoData.demoJobs()))
+        hoverRun.page = .jobs
+        hoverRun.hoveredSessionId = "run:local_r0000007-0000-4000-8000-000000000000"
+        shots.append(Shot(name: "footer-jobs-hover", model: hoverRun))
 
         let permission = DemoData.demoStore()
         var fds: [Int32] = [0, 0]
@@ -166,7 +176,7 @@ enum ScreenshotRenderer {
         let chatsModel = expanded(DemoData.demoStore(), jobs: DemoData.chatJobs())
         chatsModel.page = .desktop
         shots.append(Shot(name: "feature-chats", model: chatsModel))
-        let coworkModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        let coworkModel = withFooter(expanded(DemoData.demoStore(), jobs: DemoData.demoJobs()))
         coworkModel.page = .desktop
         shots.append(Shot(name: "feature-pages", model: coworkModel))
         // The collapsed island's jobs clock: no jobs, jobs at rest, two runs under way, one run
@@ -180,7 +190,7 @@ enum ScreenshotRenderer {
             model.staticBlinkLevel = level
             shots.append(Shot(name: "compact-jobs-\(name)", model: model))
         }
-        let jobsModel = expanded(DemoData.demoStore(), jobs: DemoData.demoJobs())
+        let jobsModel = withFooter(expanded(DemoData.demoStore(), jobs: DemoData.demoJobs()))
         jobsModel.page = .jobs
         shots.append(Shot(name: "feature-jobs", model: jobsModel))
         // Upcoming unfolded.
@@ -292,6 +302,17 @@ enum ScreenshotRenderer {
             "payload": ["session_id": project, "cwd": "/Users/me/\(project)", "hook_event_name": "Stop"],
         ])
         store.apply(try! HookEnvelope.decode(data), reply: .awaitReply(HookConnection(fd: fds[0])))
+    }
+
+    /// The plan's limits and today's total, as the footer under every page shows them.
+    private static func withFooter(_ model: IslandModel) -> IslandModel {
+        model.limits = UsageLimits(
+            fiveHour: .init(usedPercent: 64, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
+            sevenDay: .init(usedPercent: 23, resetsAt: now.addingTimeInterval(4 * 86400 + 3 * 3600)),
+            updatedAt: now
+        )
+        model.store.setTodayCost(18.42)
+        return model
     }
 
     private static func expanded(_ store: SessionStore, selected: String? = nil,

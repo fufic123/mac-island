@@ -213,6 +213,8 @@ public final class JobsStore {
         for s in snapshot.sessions where s.source == .cowork && s.scheduledTaskId == nil {
             _ = shows("cowork:" + s.id, activity: Self.activity(s))
         }
+        // A removed run stays out for good (it's history); its removal is kept while it's around.
+        for s in snapshot.sessions where s.scheduledTaskId != nil { present.insert("run:" + s.id) }
         self.present = present
         hasLoaded = true
         if dismissed != self.dismissed { self.dismissed = dismissed }
@@ -368,10 +370,12 @@ public final class JobsStore {
 
     // MARK: Removing
 
-    /// Removes a background job, chat or Cowork session ("job:<id>", "chat:<id>", "cowork:<id>")
-    /// from the island until it does something new.
+    /// Removes a background job, chat, Cowork session or a job's finished run ("job:<id>",
+    /// "chat:<id>", "cowork:<id>", "run:<id>") from the island until it does something new. A
+    /// run removed unread counts as read.
     public func dismiss(_ key: String, now: Date = .now) {
         dismissed[key] = now
+        if key.hasPrefix("run:") { markSeen(key, now: now) }
         jobs.removeAll { "job:" + $0.id == key }
         chats.removeAll { "chat:" + $0.id == key }
     }
@@ -450,15 +454,18 @@ public final class JobsStore {
         return scheduledRuns.filter { $0.scheduledTaskId.map(ids.contains) ?? false }
     }
 
-    /// The Jobs page's lists. Runs keep their start order (newest first) within each section, so
-    /// a run moves only when its status puts it in another section.
-    public func page(at now: Date) -> JobsPage {
-        let runs = recurringRuns
+    /// The Jobs page's lists, top to bottom: what waits for the person, today's runs (unread
+    /// first), what runs now, earlier runs (unread first), then what's due. Runs keep their start
+    /// order (newest first) within each part, so a run moves only when its status or the day
+    /// puts it in another section. A run removed by hand is left out.
+    public func page(at now: Date, calendar: Calendar = .current) -> JobsPage {
+        let runs = recurringRuns.filter { !isDismissed("run:" + $0.id, activity: Self.activity($0)) }
         let unreadKeys = Set(items(at: now).filter(isUnseen).map(\.key))
+        func isUnread(_ run: DesktopSession) -> Bool { unreadKeys.contains("run:" + run.id) }
         var page = JobsPage()
         page.waiting = runs.filter { $0.status(at: now) == .needsYou }
         let done = runs.filter { $0.status(at: now) == .finished || $0.status(at: now) == .stopped }
-        page.unread = done.filter { unreadKeys.contains("run:" + $0.id) }
+        page.unread = done.filter(isUnread)
         page.running = runs.filter { $0.status(at: now) == .running }
         let tasks = recurringTasks
         // Soonest first; ties (and jobs with nothing due) by name, as `tasks` is sorted.
@@ -470,7 +477,16 @@ public final class JobsStore {
             .map(\.element)
         page.paused = tasks.filter { !$0.enabled }
         // One line per job, its latest run already read.
-        page.recent = Self.latestPerJob(done.filter { !unreadKeys.contains("run:" + $0.id) }, limit: .max)
+        let read = done.filter { !isUnread($0) }
+        page.recent = Self.latestPerJob(read, limit: .max)
+        // Today: every run that started today, unread first. Earlier: unread first, then the
+        // latest read run of each job that didn't run today.
+        let isToday: (DesktopSession) -> Bool = { calendar.isDate($0.createdAt ?? now, inSameDayAs: now) }
+        let readToday = read.filter(isToday)
+        page.today = page.unread.filter(isToday) + readToday
+        let ranToday = Set(readToday.compactMap(\.scheduledTaskId))
+        page.earlier = page.unread.filter { !isToday($0) }
+            + Self.latestPerJob(read.filter { !isToday($0) && !($0.scheduledTaskId.map(ranToday.contains) ?? false) }, limit: .max)
         return page
     }
 
@@ -622,6 +638,17 @@ public struct JobsPage: Sendable, Equatable {
     public var paused: [ScheduledTask] = []
     /// The latest read run of each job, newest first.
     public var recent: [DesktopSession] = []
+    /// Runs that started today, finished or stopped: unread first, then the rest, newest first.
+    public var today: [DesktopSession] = []
+    /// Runs from before today: unread first, then the latest read run of each job that didn't
+    /// run today, newest first.
+    public var earlier: [DesktopSession] = []
+
+    /// The sections as the page lists them, top to bottom, with what's in each.
+    public var sections: [(title: String, count: Int)] {
+        [("Action required", waiting.count), ("Today", today.count), ("Running now", running.count),
+         ("Earlier", earlier.count), ("Upcoming", upcoming.count + paused.count)]
+    }
 
     public init() {}
 }

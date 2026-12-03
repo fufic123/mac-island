@@ -14,3 +14,11 @@ struct PanelBodyHeightKey: PreferenceKey {
         value = max(value, nextValue())
     }
 }
+
+/// Height of the panel's footer (limits and today's total), under the scrolling body.
+struct PanelFooterHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}

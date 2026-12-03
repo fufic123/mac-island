@@ -295,7 +295,7 @@ struct DetailPanel: View {
     }
 
     static func formatCost(_ usd: Double) -> String {
-        usd < 0.01 ? "<$0.01" : String(format: usd < 100 ? "$%.2f" : "$%.0f", usd)
+        PanelFooter.cost(usd)
     }
 
     private var time: String {
