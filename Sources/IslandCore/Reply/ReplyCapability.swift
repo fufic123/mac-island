@@ -88,9 +88,11 @@ public enum ClaudeDesktopLink {
         return URL(string: "claude://code/continue?session=\(id)")
     }
 
-    /// A Cowork session, the route the app's own notifications for it take.
+    /// A Cowork session, the route the app's own notifications for it take: one on this Mac
+    /// ("local_…") or in the cloud ("cse_…", "session_…"; a cloud scheduled task's runs), which
+    /// Desktop opens at the same route.
     public static func cowork(id: String) -> URL? {
-        guard isLocalId(id) else { return nil }
+        guard isLocalId(id) || isCloudId(id) else { return nil }
         return URL(string: "claude://claude.ai/cowork/\(id)")
     }
 
@@ -102,6 +104,11 @@ public enum ClaudeDesktopLink {
 
     static func isLocalId(_ id: String) -> Bool {
         id.range(of: "^local_[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil
+    }
+
+    /// A cloud session's id, in the shape Desktop's link handler takes.
+    public static func isCloudId(_ id: String) -> Bool {
+        id.range(of: "^(cse|session)_[0-9A-Za-z_-]{8,64}$", options: .regularExpression) != nil
     }
 }
 

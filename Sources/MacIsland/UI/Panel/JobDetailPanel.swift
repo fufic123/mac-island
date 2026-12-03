@@ -44,8 +44,8 @@ struct JobDetailPanel: View {
                              edgeInset: 20, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    if let target {
-                        Button { model.openTarget?(target) } label: {
+                    if target != nil {
+                        Button { model.perform(model.click(.openButton, task: task)) } label: {
                             Image(systemName: "arrow.up.forward.app")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Crystal.secondary)
@@ -114,8 +114,8 @@ struct JobDetailPanel: View {
                         }
                     }
 
-                    if let target {
-                        DesktopActionButton(title: openTitle) { model.openTarget?(target) }
+                    if target != nil {
+                        DesktopActionButton(title: openTitle) { model.perform(model.click(.openButton, task: task)) }
                             .padding(.top, 16)
                     }
                 }

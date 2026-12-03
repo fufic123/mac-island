@@ -132,7 +132,7 @@ public final class DesktopChatReader: @unchecked Sendable {
                 for file in (try? fm.contentsOfDirectory(at: bucket, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [] {
                     guard let v = try? file.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
                           let modified = v.contentModificationDate, let size = v.fileSize,
-                          size < 64 << 20, now.timeIntervalSince(modified) < 14 * 86400 else { continue }
+                          size < 64 << 20 else { continue }
                     files.append((file, modified, size))
                 }
             }
@@ -157,12 +157,28 @@ public final class DesktopChatReader: @unchecked Sendable {
             }
             looked[file.path] = (modified, size, true)
             let chats = Self.parse(cache).map { var chat = $0; chat.cacheAt = modified; return chat }
-            let tasks = Self.parseScheduledTasks(cache)
+            // A cache Desktop saved before its task list loaded (just started, offline) says
+            // nothing about the tasks: the ones known stay, rather than vanishing until the next
+            // save. A list that loaded empty does empty the page.
+            let tasks = Self.hasScheduledTasksQuery(cache) ? Self.parseScheduledTasks(cache)
+                : last?.tasks ?? Self.olderTasks(files.filter { $0.1 < modified }.map(\.0))
             let runs = Self.parseTaskRuns(cache, tasks: tasks)
             last = (file.path, modified, chats, tasks, runs)
             return (Self.recent(chats, now: now), tasks, runs)
         }
         return ([], [], [])
+    }
+
+    /// The task list of the newest older blob that holds one (the island just started on a
+    /// cache saved before the list loaded).
+    private static func olderTasks(_ files: [URL]) -> [ScheduledTask] {
+        for file in files {
+            guard let data = FileManager.default.contents(atPath: file.path), mightBeQueryCache(data),
+                  let cache = ChromiumValue.decodeIndexedDBBlob(data) as? [String: Any],
+                  hasScheduledTasksQuery(cache) else { continue }
+            return parseScheduledTasks(cache)
+        }
+        return []
     }
 
     private static func recent(_ chats: [DesktopChat], now: Date) -> [DesktopChat] {
@@ -245,19 +261,44 @@ public final class DesktopChatReader: @unchecked Sendable {
     /// list of the account's tasks as claude.ai returns them, cloud ones included. Cowork's are
     /// tagged "cowork-…"; the rest belong to the Code tab.
     public static func parseScheduledTasks(_ cache: [String: Any]) -> [ScheduledTask] {
-        let queries = (cache["clientState"] as? [String: Any])?["queries"] as? [Any] ?? []
         var tasks: [ScheduledTask] = []
-        for case let query as [String: Any] in queries {
-            guard let name = ((query["queryKey"] as? [Any])?.first as? String)?.lowercased(),
-                  name.contains("scheduled-tasks") || name.contains("scheduled_tasks") else { continue }
-            let data = (query["state"] as? [String: Any])?["data"]
-            let dict = data as? [String: Any]
-            let list = data as? [Any] ?? dict?["scheduledTasks"] as? [Any] ?? dict?["data"] as? [Any] ?? []
-            for case let item as [String: Any] in list {
+        for query in scheduledTasksQueries(cache) {
+            // One odd row is skipped, not the whole list.
+            for item in taskRows((query["state"] as? [String: Any])?["data"]) ?? [] {
                 if let task = scheduledTask(item) { tasks.append(task) }
             }
         }
         return tasks
+    }
+
+    /// The cache holds Desktop's task list, loaded, in a shape the island knows (an empty list
+    /// counts: every task deleted).
+    public static func hasScheduledTasksQuery(_ cache: [String: Any]) -> Bool {
+        scheduledTasksQueries(cache).contains { taskRows(($0["state"] as? [String: Any])?["data"]) != nil }
+    }
+
+    /// The rows of a task list: a plain list, an infinite list's pages, or a page object;
+    /// nil for anything else (not loaded, or a shape the island doesn't know).
+    static func taskRows(_ data: Any?) -> [[String: Any]]? {
+        if let list = data as? [Any] { return list.compactMap { $0 as? [String: Any] } }
+        guard let dict = data as? [String: Any] else { return nil }
+        if let pages = dict["pages"] as? [Any] {
+            return pages.reduce(into: [[String: Any]]()) { rows, page in rows += taskRows(page) ?? [] }
+        }
+        for key in ["scheduledTasks", "scheduled_tasks", "tasks", "triggers", "data", "items"] {
+            if let rows = taskRows(dict[key]) { return rows }
+        }
+        return nil
+    }
+
+    private static func scheduledTasksQueries(_ cache: [String: Any]) -> [[String: Any]] {
+        let queries = (cache["clientState"] as? [String: Any])?["queries"] as? [Any] ?? []
+        return queries.compactMap { query in
+            guard let query = query as? [String: Any],
+                  let name = ((query["queryKey"] as? [Any])?.first as? String)?.lowercased(),
+                  name.contains("scheduled-tasks") || name.contains("scheduled_tasks") else { return nil }
+            return query
+        }
     }
 
     static func scheduledTask(_ item: [String: Any]) -> ScheduledTask? {
@@ -270,11 +311,11 @@ public final class DesktopChatReader: @unchecked Sendable {
         var task = ScheduledTask(id: id, name: text("displayName", "display_name", "name") ?? id, source: cowork ? .cowork : .code)
         task.cronExpression = text("cronExpression", "cron_expression")
         task.cron = task.cronExpression.flatMap(CronSchedule.init)
-        task.cronIsUtc = (item["cronIsUtc"] ?? item["cron_is_utc"]) as? Bool ?? false
+        task.cronIsUtc = ((item["cronIsUtc"] ?? item["cron_is_utc"]) as? NSNumber)?.boolValue ?? false
         task.fireAt = DesktopDate.parse(item["fireAt"] ?? item["fire_at"])
         // Ended or suspended by the scheduler counts as paused: it won't run.
         let stopped = text("endedReason", "ended_reason", "suspensionReason", "suspension_reason") != nil
-        task.enabled = ((item["enabled"] ?? item["is_enabled"]) as? Bool ?? true) && !stopped
+        task.enabled = (((item["enabled"] ?? item["is_enabled"]) as? NSNumber)?.boolValue ?? true) && !stopped
         task.isCloud = text("source")?.lowercased() == "remote" || tags.contains { $0.hasSuffix("-remote") || $0 == "remote" }
         task.createdAt = DesktopDate.parse(item["createdAt"] ?? item["created_at"])
         task.lastRunAt = DesktopDate.parse(item["lastRunAt"] ?? item["last_run_at"])

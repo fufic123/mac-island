@@ -24,6 +24,7 @@ enum ListDump {
         let rows = IslandLists.compose(sessions: store, jobs: jobs, now: now)
         let duplicates = IslandLists.duplicates(rows)
         var text = "# MacIsland lists at \(ISO8601DateFormatter().string(from: now))\n"
+        text += "# sources: \(jobs.sourceCounts)\n"
         text += "# page\tgroup\tkind\tid\tidentities\n"
         text += rows.map(\.line).joined(separator: "\n") + "\n"
         text += "# \(rows.count) rows; \(duplicates.count) listed twice\n"

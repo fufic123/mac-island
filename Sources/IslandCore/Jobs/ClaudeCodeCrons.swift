@@ -89,12 +89,14 @@ public final class ClaudeCodeCronReader: @unchecked Sendable {
     /// Recurring, unexpired crons only: a one-shot cron is a reminder, not a job.
     public static func parse(_ data: Data, project: String, now: Date) -> [ScheduledTask] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = json["tasks"] as? [[String: Any]] else { return [] }
-        return list.compactMap { item in
-            guard let id = item["id"] as? String, !id.isEmpty, let expression = item["cron"] as? String,
-                  let cron = CronSchedule(expression), item["recurring"] as? Bool == true,
+              let list = json["tasks"] as? [Any] else { return [] }
+        // One odd entry is skipped, not the whole file.
+        return list.compactMap { entry in
+            guard let item = entry as? [String: Any], let id = item["id"] as? String, !id.isEmpty,
+                  let expression = item["cron"] as? String,
+                  let cron = CronSchedule(expression), (item["recurring"] as? NSNumber)?.boolValue == true,
                   let created = DesktopDate.parse(item["createdAt"]) else { return nil }
-            if item["permanent"] as? Bool != true {
+            if (item["permanent"] as? NSNumber)?.boolValue != true {
                 let own = (item["maxAgeMs"] as? NSNumber).map { $0.doubleValue / 1000 } ?? defaultMaxAge
                 let limit = min(own > 0 ? own : .infinity, maxAgeCap)
                 if now.timeIntervalSince(created) > limit { return nil }

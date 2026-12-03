@@ -153,8 +153,9 @@ public enum BackgroundJobs {
         job.updatedAt = DesktopDate.parse(json["updatedAt"])
         job.sessionId = text(json["sessionId"])
         job.resumeSessionId = text(json["resumeSessionId"])
-        job.prs = (json["children"] as? [[String: Any]] ?? []).compactMap { child in
-            guard (child["kind"] as? String)?.lowercased() == "pr", let href = child["href"] as? String else { return nil }
+        job.prs = (json["children"] as? [Any] ?? []).compactMap { entry in
+            guard let child = entry as? [String: Any], (child["kind"] as? String)?.lowercased() == "pr",
+                  let href = child["href"] as? String else { return nil }
             return LinkedPR(id: text(child["id"]) ?? href, href: href)
         }
         return job

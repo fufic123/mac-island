@@ -204,13 +204,20 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
         return (source == .cowork ? SessionSource.cowork(id: id) : .desktopCode(sessionId: id)).claudeURL
     }
 
-    /// Where the run opens, most exact first: its own conversation, else its job's page, else
-    /// the app's list of scheduled tasks.
-    public func openTarget(task: ScheduledTask?) -> OpenTarget? {
+    /// Where the run opens, most exact first: its own conversation (a Cowork run's session on
+    /// this Mac or in the cloud, a Code run's chat), else its job's page (a cloud task's, which
+    /// lists its runs; a Claude Code cron's session in `sessions`), else the app's list of
+    /// scheduled tasks. A cron's run with no open session opens nowhere.
+    public func openTarget(task: ScheduledTask?, sessions: [AgentSession] = []) -> OpenTarget? {
         if let openURL { return .link(openURL, .run) }
-        if let task, let target = task.openTarget(sessions: []) { return target }
+        if let task { return task.openTarget(sessions: sessions) }
+        guard source != .cli else { return nil }
         return URL(string: "claude://claude.ai/\(ScheduledTask.listPath(source))").map { .link($0, .list) }
     }
+
+    /// What Claude said in this run is only in Claude (a cloud run, a cron's session): the island
+    /// knows the run from its job, not from a record of its own.
+    public var resultIsElsewhere: Bool { evidence != .record }
 }
 
 public struct DesktopSnapshot: Sendable, Equatable {
@@ -228,8 +235,10 @@ public struct DesktopSnapshot: Sendable, Equatable {
     /// orgs, or in two caches) keeps its freshest copy, or a task its first.
     public func unique() -> DesktopSnapshot {
         var copy = self
+        // By id alone: Desktop's cache may tag a task on this Mac differently from its own file
+        // (Cowork's without the tag reads as Code's), and ids never repeat across sources.
         var seenTasks = Set<String>()
-        copy.tasks = tasks.filter { seenTasks.insert($0.source.rawValue + ":" + $0.id).inserted }
+        copy.tasks = tasks.filter { seenTasks.insert($0.id).inserted }
         var freshest: [String: DesktopSession] = [:]
         for s in sessions {
             let at = s.lastActivityAt ?? s.createdAt ?? .distantPast
@@ -316,22 +325,23 @@ public final class DesktopActivityReader: @unchecked Sendable {
 
     public static func parseTasks(_ data: Data, source: DesktopSource) -> [ScheduledTask] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = json["scheduledTasks"] as? [[String: Any]] else { return [] }
+              let list = json["scheduledTasks"] as? [Any] else { return [] }
         let skips = json["recordedSkips"] as? [String: Any] ?? [:]
         let retries = json["runRetries"] as? [String: Any] ?? [:]
-        return list.compactMap { item in
-            guard let id = item["id"] as? String, !id.isEmpty else { return nil }
-            let name = (item["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        // One odd entry is skipped, not the whole file.
+        return list.compactMap { entry in
+            guard let item = entry as? [String: Any], let id = item["id"] as? String, !id.isEmpty else { return nil }
+            let name = nonEmpty(item["displayName"]) ?? nonEmpty(item["name"]) ?? id
             var task = ScheduledTask(id: id, name: name, source: source)
-            task.cronExpression = item["cronExpression"] as? String
+            task.cronExpression = nonEmpty(item["cronExpression"])
             task.cron = task.cronExpression.flatMap(CronSchedule.init)
             task.fireAt = DesktopDate.parse(item["fireAt"])
-            task.enabled = item["enabled"] as? Bool ?? true
+            task.enabled = (item["enabled"] as? NSNumber)?.boolValue ?? true
             task.lastRunAt = DesktopDate.parse(item["lastRunAt"])
             task.lastScheduledFor = DesktopDate.parse(item["lastScheduledFor"])
             task.model = item["model"] as? String
             task.cwd = item["cwd"] as? String
-            task.skips = (skips[id] as? [[String: Any]] ?? []).compactMap { DesktopDate.parse($0["at"]) }.sorted()
+            task.skips = (skips[id] as? [Any] ?? []).compactMap { DesktopDate.parse(($0 as? [String: Any])?["at"]) }.sorted()
             task.retrying = retries[id] != nil
             return task
         }

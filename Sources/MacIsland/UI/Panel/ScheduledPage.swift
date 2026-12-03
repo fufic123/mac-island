@@ -34,13 +34,12 @@ struct ScheduledPage: View {
 
     /// A day clicked in the strip opens on its own; clicking it again, or Today, goes back to the lists.
     private func pick(_ day: Date) {
-        let cal = Calendar.current
-        if let current = model.selectedJobsDay,
-           cal.isDate(current, inSameDayAs: day) || cal.isDateInToday(day) {
-            model.showJobsDay(nil)
-        } else {
-            model.showJobsDay(day)
-        }
+        model.perform(JobClicks.weekDay(day, picked: model.selectedJobsDay))
+    }
+
+    /// A run's row: its report here, or straight to Claude when its result is only there.
+    private func open(_ run: DesktopSession) {
+        model.perform(model.click(.row, run: run), run: run)
     }
 
     @ViewBuilder
@@ -158,7 +157,7 @@ struct ScheduledPage: View {
             time: ScheduleFormat.duration(run, now: now),
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.selectedRunId = run.id }
+            onTap: { open(run) }
         ) {
             if status == .finished {
                 Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
@@ -181,7 +180,9 @@ struct ScheduledPage: View {
             timeColor: skipped ? Crystal.tertiary : Crystal.text,
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.selectedTaskId = slot.taskId }
+            onTap: {
+                if let task { model.perform(model.click(.row, task: task)) } else { model.selectedTaskId = slot.taskId }
+            }
         ) {
             if skipped {
                 Glyph(symbol: "forward.end", color: Crystal.tertiary, size: 14, weight: .medium)
@@ -229,7 +230,7 @@ struct ScheduledPage: View {
             height: 46,
             isHovered: model.hoveredSessionId == id,
             // Opens in the island, like every job row; Claude Desktop is a button away there.
-            onTap: { model.selectedRunId = run.id }
+            onTap: { open(run) }
         ) {
             DesktopGlyph(status: status)
         }
@@ -251,7 +252,7 @@ struct ScheduledPage: View {
             time: ScheduleFormat.duration(run, now: now),
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.selectedRunId = run.id }
+            onTap: { open(run) }
         ) {
             if status == .finished {
                 Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 17, weight: .bold)
@@ -273,7 +274,7 @@ struct ScheduledPage: View {
             timeColor: task.enabled ? Crystal.text : Crystal.tertiary,
             height: 46,
             isHovered: model.hoveredSessionId == id,
-            onTap: { model.selectedTaskId = task.id }
+            onTap: { model.perform(model.click(.row, task: task)) }
         ) {
             if !task.enabled {
                 Glyph(symbol: "pause", color: Crystal.tertiary, size: 15)
@@ -336,7 +337,7 @@ struct RunLine: View {
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovered ? Crystal.rowHover : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { model.selectedRunId = run.id }
+        .onTapGesture { model.perform(model.click(.row, run: run), run: run) }
         .pointingHand()
         .reportsRowFrame(id)
     }

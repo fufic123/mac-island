@@ -117,6 +117,7 @@ public final class JobsStore {
                 self.gate.run {
                     self.running = false
                     self.note(blocked: read.blocked)
+                    self.note(counts: read.counts)
                     self.load(jobs: read.jobs, snapshot: read.snapshot)
                     if let again = self.again {
                         self.again = nil
@@ -132,15 +133,18 @@ public final class JobsStore {
         let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: jobsRoot, desktopBase: desktopBase,
                              backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats, now: now)
         note(blocked: read.blocked)
+        note(counts: read.counts)
         load(jobs: read.jobs, snapshot: read.snapshot, now: now)
     }
 
     private nonisolated static func read(reader: DesktopActivityReader, chatReader: DesktopChatReader, crons: ClaudeCodeCronReader,
                                          jobsRoot: URL, desktopBase: URL, backgroundJobs: Bool, scheduled: Set<DesktopSource>,
-                                         cowork: Bool, chats: Bool, now: Date) -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot, blocked: URL?) {
+                                         cowork: Bool, chats: Bool, now: Date) -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot, blocked: URL?, counts: String) {
         let jobs = backgroundJobs ? BackgroundJobs.read(root: jobsRoot) : []
+        var counts = ["bg=\(backgroundJobs ? String(jobs.count) : "off")"]
         let desktop = scheduled.subtracting([.cli])
         var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
+        counts.append("desktop-files=\(snapshot.tasks.count)t/\(snapshot.sessions.count)s")
         // Runs known only from their job: a cloud task's (claude.ai runs it; Desktop's cache keeps
         // its last run time) and a Claude Code cron's (it fires in a session).
         var fromJobs: [ScheduledTask] = []
@@ -153,21 +157,34 @@ public final class JobsStore {
             snapshot.tasks += cloud
             snapshot.sessions += cache.runs.filter { desktop.contains($0.source) }
             fromJobs += cloud.filter(\.isCloud)
+            counts.append("cache=\(cloud.count)t/\(cache.runs.count)r/\(cache.chats.count)c")
         }
         if scheduled.contains(.cli) {
             let cli = crons.read()
             snapshot.tasks += cli
             fromJobs += cli
+            counts.append("cli=\(cli.count)")
         }
         // `now` (the checks' clock) only decides which slots have gone by.
-        snapshot.sessions += JobRuns.runs(of: fromJobs, recorded: snapshot.sessions, now: now)
+        let derived = JobRuns.runs(of: fromJobs, recorded: snapshot.sessions, now: now)
+        snapshot.sessions += derived
+        counts.append("derived-runs=\(derived.count)")
         let blocked = !desktop.isEmpty || cowork || chats ? DesktopAccess.blocked(desktopBase) : nil
-        return (jobs, snapshot, blocked)
+        return (jobs, snapshot, blocked, counts.joined(separator: " "))
     }
 
     /// A folder Claude Desktop keeps its records in that macOS wouldn't let the island read, so
     /// its jobs can't show; the Jobs page says so instead of staying empty.
     public private(set) var blockedFolder: URL?
+
+    /// Items per source at the last read, logged when they change (one line, not every pass).
+    @ObservationIgnored public private(set) var sourceCounts = ""
+
+    private func note(counts: String) {
+        guard counts != sourceCounts else { return }
+        sourceCounts = counts
+        log.debug("sources: \(counts, privacy: .public)")
+    }
 
     private func note(blocked: URL?) {
         guard blocked != blockedFolder else { return }

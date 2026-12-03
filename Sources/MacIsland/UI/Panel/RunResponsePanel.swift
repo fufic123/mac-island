@@ -67,8 +67,8 @@ struct RunResponsePanel: View {
                              edgeInset: 20, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 10) {
-                    if let target = model.target(for: run) {
-                        Button { model.engageAutoOpenedRun(); model.openTarget?(target) } label: {
+                    if model.target(for: run) != nil {
+                        Button { model.perform(model.click(.openButton, run: run), run: run) } label: {
                             Image(systemName: "arrow.up.forward.app")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Crystal.secondary)
@@ -97,7 +97,7 @@ struct RunResponsePanel: View {
                     // Clicking a day opens it on the Jobs page.
                     WeekStrip(tasks: model.jobs.recurringTasks, runs: model.jobs.recurringRuns, now: now,
                               selected: run.createdAt ?? now, hoveredId: model.hoveredSessionId,
-                              onPick: { model.showJobsDay($0) })
+                              onPick: { model.perform(JobClicks.weekDay($0, picked: nil)) })
                         .padding(.top, 4)
 
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -115,7 +115,32 @@ struct RunResponsePanel: View {
                         .foregroundStyle(Crystal.tertiary)
                         .padding(.bottom, 12)
 
-                    if let response = model.response(for: run) {
+                    if run.resultIsElsewhere, let note = model.response(for: run) {
+                        // Known only from its job (a cloud run, a cron's): what it said is in
+                        // Claude, so the note, "Show more" and the button all open it there.
+                        Text(note)
+                            .font(.system(size: 14))
+                            .lineSpacing(3)
+                            .foregroundStyle(Crystal.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.perform(model.click(.text, run: run), run: run) }
+                            .pointingHand()
+                            .accessibilityAddTraits(.isButton)
+                        if model.target(for: run) != nil {
+                            ShowMoreRow(model: model, id: "more:response:\(run.id)",
+                                        title: run.source == .cli ? "Show more in Claude Code" : "Show more in Claude",
+                                        isOpen: false) {
+                                model.perform(model.click(.showMore, run: run), run: run)
+                            }
+                            .padding(.horizontal, -Disclosure.horizontalPadding)
+                            .padding(.top, 4)
+                            DesktopActionButton(title: run.source == .cli ? "Open its Claude Code session" : "Read it in Claude Desktop") {
+                                model.perform(model.click(.openButton, run: run), run: run)
+                            }
+                            .padding(.top, 12)
+                        }
+                    } else if let response = model.response(for: run) {
                         // A long response opens on its first lines, the rest under "Show more".
                         let key = "response:\(run.id)"
                         let long = Disclosure.isLong(response)
@@ -138,8 +163,7 @@ struct RunResponsePanel: View {
                             })
                         if long {
                             ShowMoreRow(model: model, id: "more:" + key, isOpen: open) {
-                                model.engageAutoOpenedRun()
-                                model.toggleList(key)
+                                model.perform(model.click(.showMore, run: run), run: run)
                             }
                             .padding(.horizontal, -Disclosure.horizontalPadding)
                             .padding(.top, 4)
@@ -168,10 +192,9 @@ struct RunResponsePanel: View {
 
                     // Waiting for the person: what it needs is above, answering is done in
                     // Claude Desktop.
-                    if status == .needsYou, let target = model.target(for: run) {
+                    if status == .needsYou, model.target(for: run) != nil {
                         DesktopActionButton(title: "Answer in Claude Desktop", tint: Crystal.amber) {
-                            model.engageAutoOpenedRun()
-                            model.openTarget?(target)
+                            model.perform(model.click(.answer, run: run), run: run)
                         }
                         .padding(.top, 12)
                     }

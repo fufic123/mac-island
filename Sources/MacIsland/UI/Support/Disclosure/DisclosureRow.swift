@@ -48,12 +48,14 @@ struct ShowMoreRow: View {
     let id: String
     /// Rows (or nil for text) still hidden.
     var hiddenCount: Int?
+    /// In place of "Show more", where the rest is elsewhere ("Show more in Claude").
+    var title: String?
     let isOpen: Bool
     let onToggle: () -> Void
 
     var body: some View {
         let hovered = model.hoveredSessionId == id
-        let label = hiddenCount.map { "Show more (\($0))" } ?? "Show more"
+        let label = title ?? hiddenCount.map { "Show more (\($0))" } ?? "Show more"
         HStack(spacing: Disclosure.spacing) {
             DisclosureChevron(isOpen: isOpen, hovered: hovered)
                 .frame(width: Disclosure.symbolWidth)

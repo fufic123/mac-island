@@ -129,10 +129,8 @@ struct ScheduledRunRow: View {
             timeColor: status == .needsYou ? Crystal.amberText : status == .running ? Crystal.text : Crystal.secondary,
             isHovered: model.hoveredSessionId == id,
             onTap: {
-                model.jobs.markSeen("run:\(run.id)")
-                // Its own conversation, else its job's page, else Desktop's scheduled tasks.
-                if let target = model.target(for: run) { model.openTarget?(target) }
-                else { model.cantOpen?(task?.name ?? run.displayTitle, "run \(run.id) has nowhere to open") }
+                // Its own conversation, else its job's page, else Desktop's scheduled tasks; read.
+                model.perform(model.click(.openButton, run: run), run: run)
             }
         ) {
             DesktopGlyph(status: status)

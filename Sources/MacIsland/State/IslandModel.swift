@@ -143,10 +143,42 @@ final class IslandModel {
 
     /// Where a run opens: its own conversation in Claude Desktop or Cowork, else its job's page.
     func target(for run: DesktopSession) -> OpenTarget? {
-        let task = jobs.task(run.scheduledTaskId)
-        // A run known only from its job opens where the job does (a cron: its project's session).
-        if run.openURL == nil, let task, let target = target(for: task) { return target }
-        return run.openTarget(task: task)
+        run.openTarget(task: jobs.task(run.scheduledTaskId), sessions: store.listed)
+    }
+
+    /// What a click on one of a run's controls does (see JobClicks).
+    func click(_ control: JobClicks.RunControl, run: DesktopSession) -> JobClick {
+        let local = !run.resultIsElsewhere && response(for: run) != nil
+        return JobClicks.run(run, task: jobs.task(run.scheduledTaskId), sessions: store.listed,
+                             control: control, localResponse: local, now: .now)
+    }
+
+    /// What a click on one of a job's controls does.
+    func click(_ control: JobClicks.TaskControl, task: ScheduledTask) -> JobClick {
+        JobClicks.task(task, sessions: store.listed, control: control)
+    }
+
+    /// Carries out a click on a job or run. Opening a run in Claude reads it, as opening its
+    /// report does, and folds the island like every other open action.
+    func perform(_ click: JobClick, run: DesktopSession? = nil) {
+        switch click {
+        case let .open(target):
+            if let run {
+                engageAutoOpenedRun()
+                jobs.markSeen("run:\(run.id)")
+            }
+            openTarget?(target)
+        case let .showRun(id): selectedRunId = id
+        case let .showTask(id): selectedTaskId = id
+        case let .showDay(day): showJobsDay(day)
+        case let .expand(key):
+            engageAutoOpenedRun()
+            toggleList(key)
+        case .showJobs: openJobs()
+        case let .cantOpen(what, why):
+            if let run { jobs.markSeen("run:\(run.id)") }
+            cantOpen?(what, why)
+        }
     }
 
     /// Where a job opens: its page in Claude Desktop or Cowork; a Claude Code cron, the session in
@@ -529,7 +561,8 @@ final class IslandModel {
     /// The response of the finished run that has waited longest to be read, which reads it;
     /// the Jobs page when there's none.
     func openOldestUnreadJob() {
-        guard let run = jobs.oldestUnreadRun(at: clock) else { return openJobs() }
+        guard case let .showRun(id) = JobClicks.clock(blinks: true, oldestUnread: jobs.oldestUnreadRun(at: clock)),
+              let run = jobs.run(id) else { return openJobs() }
         peek = nil
         selectedTaskId = nil
         page = PanelOpening.jobReport.page(among: pages)
