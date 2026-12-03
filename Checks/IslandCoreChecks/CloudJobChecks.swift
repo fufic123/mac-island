@@ -57,7 +57,10 @@ func runCloudJobChecks() {
           "a fresh install lists cloud jobs on the Jobs page, with chats switched off")
     check(fresh.badge(at: now).count == 3, "the collapsed jobs clock counts cloud jobs")
     let rows = IslandLists.compose(sessions: SessionStore(), jobs: fresh, now: now).filter { $0.page == "Jobs" }
-    check(rows.count == 3 && IslandLists.duplicates(rows).isEmpty, "the list dump shows each cloud job once")
+    check(rows.filter { $0.kind == "task" }.count == 3 && IslandLists.duplicates(rows).isEmpty, "the list dump shows each cloud job once")
+    check(rows.filter { $0.kind == "run" }.map(\.id) == [JobRuns.runId(task: morningId, at: try! Date("2026-11-30T07:39:00Z", strategy: .iso8601))]
+          && rows.first { $0.kind == "run" }?.group == "Unread",
+          "its last run this morning is an unread report")
     check(fresh.blockedFolder == nil, "nothing is reported blocked when Desktop's folder is simply missing")
     let off = store(chats: freshCache())
     off.refreshNow(backgroundJobs: true, scheduled: [.cli], cowork: false, chats: true, now: now)

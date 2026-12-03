@@ -143,7 +143,10 @@ final class IslandModel {
 
     /// Where a run opens: its own conversation in Claude Desktop or Cowork, else its job's page.
     func target(for run: DesktopSession) -> OpenTarget? {
-        run.openTarget(task: jobs.task(run.scheduledTaskId))
+        let task = jobs.task(run.scheduledTaskId)
+        // A run known only from its job opens where the job does (a cron: its project's session).
+        if run.openURL == nil, let task, let target = target(for: task) { return target }
+        return run.openTarget(task: task)
     }
 
     /// Where a job opens: its page in Claude Desktop or Cowork; a Claude Code cron, the session in

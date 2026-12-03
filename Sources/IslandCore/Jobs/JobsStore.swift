@@ -21,13 +21,16 @@ public final class JobsStore {
     /// When the person last looked at each item ("job:<id>", "cowork:<id>", "run:<id>", "chat:<id>"), like
     /// AgentSession.seenAt: a job that finished after that is unread.
     public private(set) var seenAt: [String: Date] = [:]
-    /// Jobs seen running or blocked; one that finishes without ever being seen busy finished
-    /// before the island noticed, so there's nothing new to read.
-    @ObservationIgnored private var seenActive: Set<String> = []
-    /// Jobs not finished at the last load: one finished since has just reported.
+    /// Runs not finished at the last load: one finished since has just reported.
     @ObservationIgnored private var unfinished: Set<String> = []
+    /// Runs the last load found, so one that turns up finished later (a cloud run, a record
+    /// Desktop wrote only once done) is noticed as new.
+    @ObservationIgnored private var known: Set<String>?
+    /// Read marks restored from a version before 0.3.29, which marked every run it first found
+    /// finished as read at its finish time; the first load takes back those on recent runs.
+    @ObservationIgnored private var legacyMarks = false
     /// Called after a load with the runs that just finished and haven't been read (a report
-    /// arrived), oldest first. Runs found already finished, as at launch, never report.
+    /// arrived), oldest first. Runs found at launch never report; they're only unread.
     @ObservationIgnored public var onReport: (([Item]) -> Void)?
     @ObservationIgnored private var lastSaved: Data?
     /// Background jobs, chats and Cowork sessions removed from the island by hand ("job:<id>",
@@ -109,7 +112,7 @@ public final class JobsStore {
         let reader = reader, chatReader = chatReader, crons = crons, root = jobsRoot, base = desktopBase
         Task.detached(priority: .utility) {
             let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: root, desktopBase: base,
-                                 backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
+                                 backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats, now: .now)
             await MainActor.run {
                 self.gate.run {
                     self.running = false
@@ -127,25 +130,37 @@ public final class JobsStore {
     /// Reads every switched-on source on the calling thread, for the list dump.
     public func refreshNow(backgroundJobs: Bool, scheduled: Set<DesktopSource>, cowork: Bool, chats: Bool, now: Date = .now) {
         let read = Self.read(reader: reader, chatReader: chatReader, crons: crons, jobsRoot: jobsRoot, desktopBase: desktopBase,
-                             backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats)
+                             backgroundJobs: backgroundJobs, scheduled: scheduled, cowork: cowork, chats: chats, now: now)
         note(blocked: read.blocked)
         load(jobs: read.jobs, snapshot: read.snapshot, now: now)
     }
 
     private nonisolated static func read(reader: DesktopActivityReader, chatReader: DesktopChatReader, crons: ClaudeCodeCronReader,
                                          jobsRoot: URL, desktopBase: URL, backgroundJobs: Bool, scheduled: Set<DesktopSource>,
-                                         cowork: Bool, chats: Bool) -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot, blocked: URL?) {
+                                         cowork: Bool, chats: Bool, now: Date) -> (jobs: [BackgroundJob], snapshot: DesktopSnapshot, blocked: URL?) {
         let jobs = backgroundJobs ? BackgroundJobs.read(root: jobsRoot) : []
         let desktop = scheduled.subtracting([.cli])
         var snapshot = !desktop.isEmpty || cowork ? reader.read(tasks: desktop, cowork: cowork) : DesktopSnapshot()
+        // Runs known only from their job: a cloud task's (claude.ai runs it; Desktop's cache keeps
+        // its last run time) and a Claude Code cron's (it fires in a session).
+        var fromJobs: [ScheduledTask] = []
         // Desktop's query cache: its chats, and the scheduled tasks that run in the cloud, which
         // it keeps nowhere else. Those come after the local files', so a task in both shows once.
         if chats || !desktop.isEmpty {
             let cache = chatReader.readCache()
             if chats { snapshot.chats = cache.chats }
-            snapshot.tasks += cache.tasks.filter { desktop.contains($0.source) }
+            let cloud = cache.tasks.filter { desktop.contains($0.source) }
+            snapshot.tasks += cloud
+            snapshot.sessions += cache.runs.filter { desktop.contains($0.source) }
+            fromJobs += cloud.filter(\.isCloud)
         }
-        if scheduled.contains(.cli) { snapshot.tasks += crons.read() }
+        if scheduled.contains(.cli) {
+            let cli = crons.read()
+            snapshot.tasks += cli
+            fromJobs += cli
+        }
+        // `now` (the checks' clock) only decides which slots have gone by.
+        snapshot.sessions += JobRuns.runs(of: fromJobs, recorded: snapshot.sessions, now: now)
         let blocked = !desktop.isEmpty || cowork || chats ? DesktopAccess.blocked(desktopBase) : nil
         return (jobs, snapshot, blocked)
     }
@@ -194,23 +209,48 @@ public final class JobsStore {
             }
             chats = snapshot.chats
         }
-        var seen = seenAt
         let items = items(at: now)
-        seenActive.formIntersection(items.map(\.key))
-        for item in items {
-            if !item.finished {
-                seenActive.insert(item.key)
-            } else if seen[item.key] == nil, !seenActive.contains(item.key) {
-                seen[item.key] = item.finishedAt
-            }
-        }
+        let seen = Self.settleReads(items, seenAt: seenAt, legacy: legacyMarks, now: now)
+        legacyMarks = false
         if seen != seenAt { seenAt = seen }
-        let reported = items.filter { $0.finished && unfinished.contains($0.key) && isUnseen($0) }
+        // A report arrives when a run finishes while watched, or turns up finished and recent
+        // after the first load (a cloud run, a record written only once done).
+        let reported = items.filter { item in
+            guard item.finished, isUnseen(item) else { return false }
+            if unfinished.contains(item.key) { return true }
+            guard let known, !known.contains(item.key) else { return false }
+            return now.timeIntervalSince(item.finishedAt) < Self.arrivalWindow
+        }
         unfinished = Set(items.filter { !$0.finished }.map(\.key))
+        known = Set(items.map(\.key))
         if !reported.isEmpty { onReport?(reported.sorted { $0.finishedAt < $1.finishedAt }) }
     }
 
     // MARK: Unread and the collapsed clock
+
+    /// A finished run nobody has read stays an unread report this long: found at launch, on a
+    /// fresh install, or after an upgrade, the last day's runs light the clock; older ones are
+    /// marked read the first time they're seen.
+    public static let reportWindow: TimeInterval = 24 * 3600
+    /// A run that turns up already finished opens the island by itself only if it's this fresh
+    /// (not when a switched-on source brings a day's runs at once).
+    public static let arrivalWindow: TimeInterval = 3600
+
+    /// The read marks after a load: runs past `reportWindow` that were never read are marked
+    /// read; recent ones stay unread until opened. With marks from before 0.3.29 (`legacy`), a
+    /// mark at exactly a recent run's finish time was the old version marking it read unseen,
+    /// and is taken back.
+    public static func settleReads(_ items: [Item], seenAt: [String: Date], legacy: Bool, now: Date) -> [String: Date] {
+        var seen = seenAt
+        for item in items where item.finished {
+            let recent = now.timeIntervalSince(item.finishedAt) < reportWindow
+            if legacy, recent, let at = seen[item.key], abs(at.timeIntervalSince(item.finishedAt)) < 0.001 {
+                seen[item.key] = nil
+            }
+            if seen[item.key] == nil, !recent { seen[item.key] = item.finishedAt }
+        }
+        return seen
+    }
 
     /// One job's state as the collapsed clock sees it.
     public struct Item: Sendable, Equatable {
@@ -337,12 +377,12 @@ public final class JobsStore {
         seenAt[key] = now
     }
 
-    public func save(to url: URL) {
-        let week = Date.now.addingTimeInterval(-8 * 24 * 3600)
+    public func save(to url: URL, now: Date = .now) {
+        let week = now.addingTimeInterval(-8 * 24 * 3600)
         // A removal is kept while its item is still around (a job blocked for weeks can be
         // restored by Claude Code at any time), and a week after it's gone.
         let removed = hasLoaded ? dismissed.filter { $0.value > week || present.contains($0.key) } : dismissed
-        let saved = Saved(seenAt: seenAt.filter { $0.value > week }, active: Array(seenActive).sorted(), dismissed: removed)
+        let saved = Saved(seenAt: seenAt.filter { $0.value > week }, active: [], dismissed: removed, version: Saved.current)
         guard let data = try? JSONEncoder().encode(saved), data != lastSaved else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if (try? data.write(to: url, options: .atomic)) != nil { lastSaved = data }
@@ -352,14 +392,18 @@ public final class JobsStore {
         guard let data = try? Data(contentsOf: url), let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         lastSaved = data
         seenAt = saved.seenAt
-        seenActive = Set(saved.active)
+        legacyMarks = (saved.version ?? 1) < Saved.current
         dismissed = saved.dismissed ?? [:]
     }
 
     private struct Saved: Codable {
+        /// 2: read marks are only ever set by the person or for runs past `reportWindow`.
+        static let current = 2
         var seenAt: [String: Date]
+        /// Kept for older versions reading this file; unused since version 2.
         var active: [String]
         var dismissed: [String: Date]?
+        var version: Int?
     }
 
     /// Cowork sessions, needing you first, then in start order.

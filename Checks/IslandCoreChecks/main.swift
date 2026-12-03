@@ -685,11 +685,14 @@ func runJobChecks() {
     badgeStore.load(jobs: [bgBlocked], snapshot: DesktopSnapshot(tasks: [oneShot],
         sessions: [badgeRun("o1", task: "once"), badgeRun("o2", task: "once", finished: true)]), now: now)
     check(badgeStore.badge(at: now) == (0, false, 0, false), "a one-off task and its runs are left out of the badges")
-    let earlier = badgeRun("old", task: "nightly", finished: true)
+    var earlier = badgeRun("old", task: "nightly", finished: true)
+    earlier.createdAt = now.addingTimeInterval(-2 * 86400)
+    earlier.lastTurnEdgeAt = now.addingTimeInterval(-2 * 86400 + 60)
+    earlier.lastActivityAt = earlier.lastTurnEdgeAt
     var live = badgeRun("r1", task: "nightly")
     badgeStore.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring, oneShot], sessions: [earlier, live]), now: now)
     check(badgeStore.badge(at: now) == (1, false, 0, true),
-          "a recurring job shows the clock; a run under way is running; one finished before the island saw it isn't unread")
+          "a recurring job shows the clock; a run under way is running; one finished days before the island saw it isn't unread")
     var reports: [[String]] = []
     badgeStore.onReport = { reports.append($0.map(\.key)) }
     check(reports.isEmpty, "runs found already finished never report")
@@ -982,6 +985,7 @@ func runLifecycleChecks() {
 runLivenessChecks()
 runJobChecks()
 runCloudJobChecks()
+runJobResultChecks()
 runLifecycleChecks()
 runOrderChecks()
 runBusyChecks()

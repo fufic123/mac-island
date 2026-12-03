@@ -12,15 +12,7 @@ private let perfLog = Logger(subsystem: "com.fufic123.macisland", category: "per
 extension IslandController {
     /// The folders watched, per source.
     static func watchRoots() -> [WatchedSource: [String]] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let desktop = DesktopActivityReader.base.path
-        return [
-            .projects: [TranscriptScanner.root.path],
-            .sessions: [ClaudeSessionRegistry.root.path],
-            .jobs: [BackgroundJobs.root.path],
-            .desktop: [desktop + "/claude-code-sessions", desktop + "/local-agent-mode-sessions", DesktopChatReader.blobRoot.path],
-            .limits: [home + "/.mac-island"],
-        ]
+        WatchedSource.roots()
     }
 
     /// An animation in flight: the open/close morph, a peek, or the pages following the fingers.

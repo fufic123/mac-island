@@ -106,7 +106,7 @@ public final class DesktopChatReader: @unchecked Sendable {
     private let lock = NSLock()
     /// Blobs looked at: path → (modified, size, is the query cache).
     private var looked: [String: (Date, Int, Bool)] = [:]
-    private var last: (path: String, modified: Date, chats: [DesktopChat], tasks: [ScheduledTask])?
+    private var last: (path: String, modified: Date, chats: [DesktopChat], tasks: [ScheduledTask], runs: [DesktopSession])?
     /// Chats untouched for longer are left out.
     public static let window: TimeInterval = 24 * 3600
 
@@ -118,8 +118,9 @@ public final class DesktopChatReader: @unchecked Sendable {
         readCache(now: now).chats
     }
 
-    /// The recent chats and every scheduled task in the newest query cache.
-    public func readCache(now: Date = .now) -> (chats: [DesktopChat], tasks: [ScheduledTask]) {
+    /// The recent chats, every scheduled task and the runs of those tasks Desktop holds a session
+    /// for, from the newest query cache.
+    public func readCache(now: Date = .now) -> (chats: [DesktopChat], tasks: [ScheduledTask], runs: [DesktopSession]) {
         lock.lock()
         defer { lock.unlock() }
         let fm = FileManager.default
@@ -143,7 +144,9 @@ public final class DesktopChatReader: @unchecked Sendable {
         for (file, modified, size) in files {
             if let seen = looked[file.path], seen.0 == modified, seen.1 == size {
                 guard seen.2 else { continue }
-                if let last, last.path == file.path, last.modified == modified { return (Self.recent(last.chats, now: now), last.tasks) }
+                if let last, last.path == file.path, last.modified == modified {
+                    return (Self.recent(last.chats, now: now), last.tasks, last.runs)
+                }
             }
             // Blobs are rewritten whole, never in place, so a read either gets one or fails.
             guard let data = fm.contents(atPath: file.path) else { continue }
@@ -155,10 +158,11 @@ public final class DesktopChatReader: @unchecked Sendable {
             looked[file.path] = (modified, size, true)
             let chats = Self.parse(cache).map { var chat = $0; chat.cacheAt = modified; return chat }
             let tasks = Self.parseScheduledTasks(cache)
-            last = (file.path, modified, chats, tasks)
-            return (Self.recent(chats, now: now), tasks)
+            let runs = Self.parseTaskRuns(cache, tasks: tasks)
+            last = (file.path, modified, chats, tasks, runs)
+            return (Self.recent(chats, now: now), tasks, runs)
         }
-        return ([], [])
+        return ([], [], [])
     }
 
     private static func recent(_ chats: [DesktopChat], now: Date) -> [DesktopChat] {
@@ -271,11 +275,109 @@ public final class DesktopChatReader: @unchecked Sendable {
         // Ended or suspended by the scheduler counts as paused: it won't run.
         let stopped = text("endedReason", "ended_reason", "suspensionReason", "suspension_reason") != nil
         task.enabled = ((item["enabled"] ?? item["is_enabled"]) as? Bool ?? true) && !stopped
+        task.isCloud = text("source")?.lowercased() == "remote" || tags.contains { $0.hasSuffix("-remote") || $0 == "remote" }
+        task.createdAt = DesktopDate.parse(item["createdAt"] ?? item["created_at"])
         task.lastRunAt = DesktopDate.parse(item["lastRunAt"] ?? item["last_run_at"])
         task.nextRunAt = DesktopDate.parse(item["nextRunAt"] ?? item["next_run_at"])
         task.model = text("model")
         task.cwd = text("cwd", "filePath")
         return task
+    }
+
+    /// Sessions in a decoded query cache that are runs of `tasks`: a row of any session or run
+    /// list (Cowork's cloud sessions, a task's runs) that names one of the tasks, or sits in a
+    /// query keyed by one. Its response comes from the session's cached transcript, when Desktop
+    /// holds one.
+    public static func parseTaskRuns(_ cache: [String: Any], tasks: [ScheduledTask]) -> [DesktopSession] {
+        let byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        guard !byId.isEmpty else { return [] }
+        let queries = (cache["clientState"] as? [String: Any])?["queries"] as? [Any] ?? []
+        var rows: [(row: [String: Any], task: String)] = []
+        var transcripts: [String: [[String: Any]]] = [:]
+        for case let query as [String: Any] in queries {
+            let key = query["queryKey"] as? [Any] ?? []
+            guard let name = (key.first as? String)?.lowercased() else { continue }
+            let data = (query["state"] as? [String: Any])?["data"]
+            if ["hub_transcript", "chat_conversation_tree", "chat_conversation"].contains(name) {
+                let uuid = (key.dropFirst(2).first as? [String: Any])?["uuid"] as? String
+                    ?? key.compactMap { $0 as? String }.first { $0.count == 36 }
+                if let uuid, let messages = (data as? [String: Any])?["messages"] as? [Any] ?? (data as? [String: Any])?["chat_messages"] as? [Any] {
+                    transcripts[uuid] = messages.compactMap { $0 as? [String: Any] }
+                }
+                continue
+            }
+            guard name.contains("session") || name.contains("run"), !name.contains("scheduled-tasks"),
+                  !name.contains("scheduled_tasks") else { continue }
+            let keyedTask = key.compactMap { $0 as? String }.first { byId[$0] != nil }
+            for row in listRows(data) {
+                guard let task = keyedTask ?? taskId(in: row, known: byId) else { continue }
+                rows.append((row, task))
+            }
+        }
+        var seen = Set<String>()
+        return rows.compactMap { row, taskId -> DesktopSession? in
+            func text(_ keys: String...) -> String? {
+                keys.lazy.compactMap { (row[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+            }
+            guard let id = text("sessionId", "session_id", "id", "uuid"), seen.insert(id).inserted,
+                  let task = byId[taskId] else { return nil }
+            var s = DesktopSession(id: id, source: task.source)
+            s.scheduledTaskId = taskId
+            s.title = text("title", "name") ?? task.name
+            s.createdAt = DesktopDate.parse(row["createdAt"] ?? row["created_at"] ?? row["startedAt"] ?? row["started_at"])
+            s.lastActivityAt = DesktopDate.parse(row["lastActivityAt"] ?? row["last_activity_at"] ?? row["updatedAt"]
+                ?? row["updated_at"] ?? row["completedAt"] ?? row["completed_at"]) ?? s.createdAt
+            s.isArchived = (row["isArchived"] ?? row["is_archived"]) as? Bool ?? false
+            let status = text("liveStatus", "live_status", "status", "rawSessionStatus")?.lowercased()
+            let running = row["isRunning"] as? Bool ?? (status.map { ["running", "active", "in_progress"].contains($0) } ?? false)
+            s.completedTurns = running ? 0 : 1
+            s.lastTurnEdgeAt = running ? nil : s.lastActivityAt
+            s.needsInput = (row["needsInput"] ?? row["needs_input"]) as? Bool ?? false
+            s.summary = text("summary", "statusDetail", "status_detail")
+            let conversation = [id, text("conversationUuid", "conversation_uuid", "chatConversationUuid")].compactMap { $0 }
+            if let messages = conversation.lazy.compactMap({ transcripts[$0] }).first,
+               let reply = messages.max(by: { ($0["index"] as? Double ?? 0) < ($1["index"] as? Double ?? 0) }),
+               reply["sender"] as? String == "assistant" {
+                s.response = fullText(reply)
+            }
+            return s.isArchived ? nil : s
+        }
+    }
+
+    /// The rows of a list query: a plain list, an infinite list's pages, or a page object.
+    static func listRows(_ data: Any?) -> [[String: Any]] {
+        if let list = data as? [Any] { return list.compactMap { $0 as? [String: Any] } }
+        guard let dict = data as? [String: Any] else { return [] }
+        if let pages = dict["pages"] as? [Any] { return pages.flatMap { listRows($0) } }
+        for key in ["data", "rows", "sessions", "runs", "items"] where dict[key] != nil {
+            return listRows(dict[key])
+        }
+        return []
+    }
+
+    /// The task a row names: by a field made for it, else any of its values (or one level down)
+    /// that is a known task's id.
+    static func taskId(in row: [String: Any], known: [String: ScheduledTask]) -> String? {
+        for key in ["scheduledTaskId", "scheduled_task_id", "triggerId", "trigger_id", "taskId", "task_id"] {
+            if let id = row[key] as? String, known[id] != nil { return id }
+        }
+        for value in row.values {
+            if let id = value as? String, known[id] != nil { return id }
+            if let nested = value as? [String: Any] {
+                for case let id as String in nested.values where known[id] != nil { return id }
+            }
+        }
+        return nil
+    }
+
+    /// Every text block of a message, in order.
+    static func fullText(_ message: [String: Any]) -> String? {
+        let text = (message["content"] as? [Any] ?? []).compactMap { block -> String? in
+            guard let block = block as? [String: Any], block["type"] as? String == "text" else { return nil }
+            return block["text"] as? String
+        }
+        .joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     /// The first line of the reply's last text block.

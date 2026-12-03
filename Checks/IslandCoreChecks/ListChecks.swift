@@ -12,13 +12,14 @@ private func emptyJobs() -> JobsStore {
 
 /// A scheduled run of `task`, started `started` seconds before `now`.
 private func run(_ id: String, task: String?, now: Date, started: TimeInterval = 600,
-                 finished: Bool = false, needs: Bool = false, cli: String? = nil, source: DesktopSource = .code) -> DesktopSession {
+                 finished: Bool = false, needs: Bool = false, cli: String? = nil, source: DesktopSource = .code,
+                 finishedAgo: TimeInterval = 30) -> DesktopSession {
     var s = DesktopSession(id: id, source: source)
     s.scheduledTaskId = task
     s.cliSessionId = cli
     s.createdAt = now.addingTimeInterval(-started)
-    s.lastTurnEdgeAt = finished ? now.addingTimeInterval(-30) : s.createdAt
-    s.lastActivityAt = finished ? now.addingTimeInterval(-30) : now.addingTimeInterval(-2)
+    s.lastTurnEdgeAt = finished ? now.addingTimeInterval(-finishedAgo) : s.createdAt
+    s.lastActivityAt = finished ? now.addingTimeInterval(-finishedAgo) : now.addingTimeInterval(-2)
     s.completedTurns = finished ? 1 : 0
     s.needsInput = needs
     return s
@@ -66,13 +67,15 @@ func runListChecks() {
             once.fireAt = now.addingTimeInterval(3600)
             return once
         }()]
-        // Loaded first unfinished, so the finishes are seen and stay unread.
+        // Loaded first unfinished, so the finishes are seen and stay unread; the old runs
+        // finished days ago, long enough to count as read.
+        let day: TimeInterval = 86400
         let first = [run("wait", task: "alpha", now: now, started: 100, needs: true),
                      run("fresh", task: "beta", now: now, started: 200),
                      run("go", task: "gamma", now: now, started: 300),
-                     run("old-beta", task: "beta", now: now, started: 5000, finished: true),
-                     run("older-beta", task: "beta", now: now, started: 9000, finished: true),
-                     run("old-gamma", task: "gamma", now: now, started: 7000, finished: true),
+                     run("old-beta", task: "beta", now: now, started: 2 * day + 5000, finished: true, finishedAgo: 2 * day + 4000),
+                     run("older-beta", task: "beta", now: now, started: 2 * day + 9000, finished: true, finishedAgo: 2 * day + 8000),
+                     run("old-gamma", task: "gamma", now: now, started: 2 * day + 7000, finished: true, finishedAgo: 2 * day + 6000),
                      run("one-off", task: "once", now: now, started: 50, finished: true)]
         jobs.load(jobs: [], snapshot: DesktopSnapshot(tasks: tasks, sessions: first), now: now)
         var second = first

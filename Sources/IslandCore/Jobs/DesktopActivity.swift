@@ -38,6 +38,11 @@ public struct ScheduledTask: Identifiable, Sendable, Equatable {
     public var nextRunAt: Date?
     /// The cron is in UTC rather than this Mac's time zone.
     public var cronIsUtc = false
+    /// Runs on claude.ai's servers (Desktop's query cache says "remote"): its runs leave no
+    /// record on this Mac, so they are known from the task itself (see JobRuns).
+    public var isCloud = false
+    /// When the task was made; no run of it comes before.
+    public var createdAt: Date?
 
     public init(id: String, name: String, source: DesktopSource) {
         self.id = id
@@ -149,6 +154,19 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
     /// Claude's final message, when the record carries it (the demo's runs do); real runs have
     /// it read from their transcript (see JobsStore.response(for:)).
     public var response: String?
+    /// How the island knows of the run.
+    public var evidence: Evidence = .record
+
+    public enum Evidence: Sendable, Equatable {
+        /// A session record of its own: a local_*.json file, or a Cowork session in Desktop's cache.
+        case record
+        /// Its job's last run time (a cloud task's lastRunAt, a Claude Code cron's lastFiredAt):
+        /// it ran, and what it said is in Claude.
+        case lastRun
+        /// Its job's schedule: a cloud task runs on claude.ai whether or not this Mac or Claude
+        /// Desktop is awake, so a time slot gone by is a run, until Desktop's cache says more.
+        case schedule
+    }
 
     public init(id: String, source: DesktopSource) {
         self.id = id
@@ -182,7 +200,8 @@ public struct DesktopSession: Identifiable, Sendable, Equatable {
     /// own menus do (claude://code/continue), a Cowork one at /cowork/<id>, the route the app's
     /// own notifications for it take.
     public var openURL: URL? {
-        (source == .cowork ? SessionSource.cowork(id: id) : .desktopCode(sessionId: id)).claudeURL
+        guard evidence == .record, source != .cli else { return nil }
+        return (source == .cowork ? SessionSource.cowork(id: id) : .desktopCode(sessionId: id)).claudeURL
     }
 
     /// Where the run opens, most exact first: its own conversation, else its job's page, else

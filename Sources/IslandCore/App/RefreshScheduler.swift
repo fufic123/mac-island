@@ -12,6 +12,22 @@ public enum WatchedSource: String, CaseIterable, Hashable, Sendable {
     case desktop
     /// ~/.mac-island: the plan limits the status line saves.
     case limits
+
+    /// The folders watched, per source. Claude Desktop's query cache (chats, cloud tasks and
+    /// their runs) is the IndexedDB blob folder, rewritten as a new blob each time, plus its
+    /// LevelDB, whose log is written as the cache is committed.
+    public static func roots(home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+                             desktop: String = DesktopActivityReader.base.path) -> [WatchedSource: [String]] {
+        [
+            .projects: [home + "/.claude/projects"],
+            .sessions: [home + "/.claude/sessions"],
+            .jobs: [home + "/.claude/jobs"],
+            .desktop: [desktop + "/claude-code-sessions", desktop + "/local-agent-mode-sessions",
+                       desktop + "/IndexedDB/https_claude.ai_0.indexeddb.blob",
+                       desktop + "/IndexedDB/https_claude.ai_0.indexeddb.leveldb"],
+            .limits: [home + "/.mac-island"],
+        ]
+    }
 }
 
 /// Decides when the island reads files. Nothing is polled at a fast rate: file events mark
@@ -108,7 +124,11 @@ public struct RefreshScheduler: Sendable {
                 case .sessions: return path.hasSuffix(".json") ? source : nil
                 // The socket and scripts live there too.
                 case .limits: return path.hasSuffix("/limits.json") ? source : nil
-                case .jobs, .desktop: return source
+                case .jobs: return source
+                // Records, task lists and the cache; not LevelDB's own lock and log files.
+                case .desktop:
+                    let name = (path as NSString).lastPathComponent
+                    return name == "LOCK" || name.hasPrefix("LOG") || name.hasPrefix("MANIFEST") ? nil : source
                 }
             }
         }
