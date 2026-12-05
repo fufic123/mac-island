@@ -57,10 +57,10 @@ final class IslandController {
     /// The cursor was last set by the island (it was over it).
     private var ownsCursor = false
 
-    /// Extra slack around the collapsed island so it's easy to hit with the cursor.
-    private let hoverSlop: CGFloat = 8
+    /// Extra slack beside (never below) the collapsed island so it's easy to hit with the cursor.
+    private let hoverSlop = IslandGeometry.hoverSlop
     /// Brief dwell before expanding, so passing through the menu bar doesn't open it.
-    private let expandDelay: TimeInterval = 0.12
+    private let expandDelay: TimeInterval = IslandGeometry.expandDelay
     private let collapseDelay: TimeInterval = 0.15
 
     init() {
@@ -492,17 +492,11 @@ final class IslandController {
     /// reports y == maxY, which a plain rect would treat as outside.
     private func hoverRect(size: CGSize? = nil) -> NSRect? {
         guard let geometry else { return nil }
-        let size = size ?? model.currentSize
-        let slop = model.isExpanded ? 0 : hoverSlop
-        let top = geometry.screenFrame.maxY + hoverSlop
-        let bottom = geometry.screenFrame.maxY - size.height - slop
         let insets = model.compactHitInsets
-        return NSRect(
-            x: geometry.screenFrame.midX - size.width / 2 - slop + insets.leading,
-            y: bottom,
-            width: size.width + slop * 2 - insets.leading - insets.trailing,
-            height: top - bottom
-        )
+        return IslandGeometry.hoverRect(
+            screenMaxY: geometry.screenFrame.maxY, midX: geometry.screenFrame.midX,
+            size: size ?? model.currentSize, expanded: model.isExpanded,
+            leadingInset: insets.leading, trailingInset: insets.trailing)
     }
 
     /// The window is sized for the largest island; outside the island it's shown at, clicks

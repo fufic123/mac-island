@@ -207,7 +207,8 @@ final class IslandModel {
         onTransition?(duration)
     }
     var notchWidth: CGFloat = NotchGeometry.fallbackSize.width
-    var notchHeight: CGFloat = NotchGeometry.fallbackSize.height
+    /// A MacBook's notch until the screen is measured (screenshots keep it).
+    var notchHeight: CGFloat = 32
     /// Session rows in the island view's coordinate space, for hover highlighting. Not observed:
     /// rows report new frames on every animation frame, and re-rendering for that drops frames.
     @ObservationIgnored var rowFrames: [String: CGRect] = [:]
@@ -456,7 +457,7 @@ final class IslandModel {
     /// Bottom corner radius of the MacBook's hardware notch.
     static let notchCornerRadius: CGFloat = 8
     /// The compact rim's width; the island extends this far below the notch so the line shows.
-    static let notchRimWidth: CGFloat = 2
+    static let notchRimWidth: CGFloat = IslandGeometry.rimWidth
     static let peekWidth: CGFloat = 400
     static let peekRowHeight: CGFloat = 38
     static let tallPeekBodyHeight: CGFloat = 60

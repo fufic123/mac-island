@@ -8,8 +8,11 @@ struct NotchGeometry {
     let notchHeight: CGFloat
     let hasNotch: Bool
 
-    /// Screens without a notch (external displays) get a fake one of typical size.
-    static let fallbackSize = CGSize(width: 200, height: 32)
+    /// Screens without a notch (external displays) get a fake one that fits inside the menu bar
+    /// (the height here is the usual one, before the screen is measured).
+    static let fallbackSize = CGSize(
+        width: IslandGeometry.fallbackNotchWidth,
+        height: IslandGeometry.notchHeight(hasNotch: false, safeAreaTop: 0, menuBarHeight: IslandGeometry.defaultMenuBarHeight))
 
     init(screen: NSScreen) {
         screenFrame = screen.frame
@@ -21,8 +24,12 @@ struct NotchGeometry {
             notchHeight = topInset
             hasNotch = true
         } else {
+            // Fit inside the menu bar so the collapsed island never hangs over the window below.
+            let menuBar = IslandGeometry.menuBarHeight(
+                screenMaxY: screen.frame.maxY, visibleMaxY: screen.visibleFrame.maxY,
+                statusBarThickness: NSStatusBar.system.thickness)
             notchWidth = Self.fallbackSize.width
-            notchHeight = Self.fallbackSize.height
+            notchHeight = IslandGeometry.notchHeight(hasNotch: false, safeAreaTop: 0, menuBarHeight: menuBar)
             hasNotch = false
         }
     }
