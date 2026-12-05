@@ -106,10 +106,14 @@ public enum IslandLists {
         let listedIds = Set(listed.map(\.id))
         for s in listed {
             rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "session", id: s.id, identities: identities(of: s)))
-            // As the row shows them: running subagents, then the session's jobs.
+            // As the row shows them: running subagents, workflows, then the session's jobs.
             for (agent, depth) in SubagentTree(s.subagents.filter { $0.state == .running }).flattened {
                 rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "subagent", id: agent.id,
                                       identities: ["agent:\(s.id)/\(agent.id)"], depth: depth + 1))
+            }
+            for run in s.workflowsShown(at: now) {
+                rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "workflow", id: run.id,
+                                      identities: ["workflow:\(s.id)/\(run.id)"], depth: 1))
             }
             for job in jobs.jobs(of: s.id, listed: listedIds) {
                 rows.append(IslandRow(page: "Code", group: s.displayGroup.title, kind: "job", id: job.id, identities: ["job:" + job.id], depth: 1))

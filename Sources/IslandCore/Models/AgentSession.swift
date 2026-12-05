@@ -147,6 +147,10 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Descriptions of launched Task calls not yet matched to a SubagentStart.
     public var pendingAgentTasks: [PendingAgentTask] = []
     public var runningSubagents: Int { subagents.filter { $0.state == .running }.count }
+    /// Agents at work: subagents and the agents of running workflows.
+    public var runningAgents: Int {
+        runningSubagents + (background?.workflows ?? []).filter(\.isRunning).reduce(0) { $0 + $1.runningLabels.count }
+    }
     /// Claude Code's internal forks (prompt suggestion and the like): started without a Task call,
     /// so not shown as subagents.
     public var hiddenAgents: Set<String> = []

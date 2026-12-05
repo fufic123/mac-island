@@ -27,8 +27,10 @@ struct SessionRow: View {
                        cost: cost, onTap: onFocus, removal: removal) {
             // Only the ones still working; finished subagents drop out of the list.
             let running = session.subagents.filter { $0.state == .running }
-            if !running.isEmpty || !jobs.isEmpty {
-                TreeKids(subagents: running, jobs: jobs, now: now, actions: actions)
+            // Workflows collapse their agents into one line; a finished one shows done for a moment.
+            let workflows = session.workflowsShown(at: now)
+            if !running.isEmpty || !workflows.isEmpty || !jobs.isEmpty {
+                TreeKids(subagents: running, workflows: workflows, jobs: jobs, now: now, actions: actions)
             }
         }
     }

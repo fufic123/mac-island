@@ -826,6 +826,10 @@ func runIdleStateChecks() {
         sc.hook("SubagentStop", ["agent_id": "w2", "agent_type": "workflow-subagent", "last_assistant_message": "Done."])
         check(sc.s?.subagents.isEmpty == true && sc.shown == .running && sc.s?.suggestion == nil,
               "[idle] the workflow's agents aren't listed as subagents, and their stops don't end the session")
+        let rows = IslandLists.compose(sessions: sc.store, jobs: JobsStore(), now: sc.now)
+        check(rows.filter { $0.kind == "workflow" }.map(\.id) == ["wf_1"] && !rows.contains { $0.kind == "subagent" }
+              && IslandLists.duplicates(rows).isEmpty && sc.s?.runningAgents == 2,
+              "[idle] the list shows the workflow as one line under its session, its 2 agents counted in the badge")
         sc.store.markSeen(sessionId: sc.id, now: sc.now)
         sc.idlePrompt()
         check(sc.holds(for: 20 * 60) { sc.shown == .running }, "[idle] seen, at the idle prompt, 20 min into the workflow: still running")

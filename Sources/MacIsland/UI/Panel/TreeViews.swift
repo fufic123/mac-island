@@ -169,6 +169,7 @@ struct TreeActions {
 /// with what they need, and the PRs they opened. A thin line on the left joins them to the row.
 struct TreeKids: View {
     let subagents: [Subagent]
+    var workflows: [WorkflowRun] = []
     let jobs: [BackgroundJob]
     let now: Date
     let actions: TreeActions
@@ -179,6 +180,7 @@ struct TreeKids: View {
         let tree = SubagentTree(subagents)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(tree.roots) { agent in agentNode(agent, depth: 0, tree: tree) }
+            ForEach(workflows) { run in WorkflowNode(run: run, now: now) }
             ForEach(jobs) { job in JobNode(job: job, now: now, actions: actions) }
         }
         .modifier(TreeIndent(nested: nested))
@@ -200,6 +202,54 @@ struct TreeKids: View {
                 .modifier(TreeIndent(nested: true))
             }
         })
+    }
+}
+
+/// A dynamic workflow in the tree: its name, phase and agents back ("Areas · 6/8") over a thin
+/// bar, and the agents still at work, in one line rather than a row each.
+struct WorkflowNode: View {
+    let run: WorkflowRun
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TreeLine(kind: "Workflow", time: Clock.format((run.finishedAt ?? now).timeIntervalSince(run.startedAt))) {
+                if run.isRunning {
+                    Equalizer().scaleEffect(0.7)
+                } else {
+                    Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 13, weight: .bold)
+                }
+            } text: {
+                Text(run.name).foregroundStyle(run.isRunning ? Crystal.body : Crystal.secondary)
+                    + Text("  " + (run.isRunning ? (run.detail.nilIfEmpty ?? "Starting…") : "done" + (run.total > 0 ? " · \(run.done)/\(run.total)" : "")))
+                    .foregroundStyle(run.isRunning ? Crystal.tertiary : Crystal.amethystText)
+            }
+            if run.total > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Crystal.button)
+                        Capsule()
+                            .fill(run.isRunning ? Crystal.emerald : Crystal.amethyst)
+                            .frame(width: max(run.progress > 0 ? 3 : 0, geo.size.width * (run.isRunning ? run.progress : 1)))
+                    }
+                }
+                .frame(height: 3)
+                .padding(.leading, 22)
+                .padding(.trailing, 2)
+                .padding(.bottom, run.isRunning && !run.runningLabels.isEmpty ? 4 : 7)
+                .animation(.easeOut(duration: 0.35), value: run.progress)
+            }
+            if run.isRunning, !run.runningLabels.isEmpty {
+                Text(run.runningLabels.joined(separator: " · "))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Crystal.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 22)
+                    .padding(.bottom, 6)
+                    .help(run.runningLabels.joined(separator: "\n"))
+            }
+        }
     }
 }
 

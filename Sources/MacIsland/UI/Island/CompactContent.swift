@@ -48,9 +48,9 @@ struct CompactContent: View {
             jobsClock(diameter: diameter)
             Bubble(gem: gem, diameter: diameter) { glyph(for: gem) }
                 .overlay(alignment: .topTrailing) {
-                    let agents = model.store.listed.reduce(0) { $0 + $1.runningSubagents }
+                    let agents = model.store.listed.reduce(0) { $0 + $1.runningAgents }
                     if agents > 0 {
-                        // Running subagents across all sessions.
+                        // Running subagents and workflow agents across all sessions.
                         Text("\(agents)")
                             .font(.system(size: 9, weight: .bold).monospacedDigit())
                             .foregroundStyle(.black)
