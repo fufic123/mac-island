@@ -44,15 +44,24 @@ func runPanelChecks() {
         check(passed.limits.map(\.percent) == [0] && passed.limits.first?.resets == nil && passed.today == nil,
               "a window past its reset shows 0%; only the windows reported show")
 
-        // Empty state: no limits reported and nothing spent, or both turned off: no footer at all.
-        check(PanelFooter.make(limits: nil, todayCost: nil, showLimits: true, showCost: true, now: now).isEmpty
-              && PanelFooter.make(limits: nil, todayCost: 0, showLimits: true, showCost: true, now: now).isEmpty
-              && PanelFooter.make(limits: limits, todayCost: 5, showLimits: false, showCost: false, now: now).isEmpty
-              && PanelFooter.make(limits: nil, todayCost: nil, showLimits: true, showCost: true, now: now) == PanelFooter(),
-              "with no limits data and no cost (or both off) the footer is empty and left out")
+        // Empty state: both turned off, or limits off and nothing spent: no footer at all.
+        check(PanelFooter.make(limits: limits, todayCost: 5, showLimits: false, showCost: false, now: now).isEmpty
+              && PanelFooter.make(limits: nil, todayCost: nil, showLimits: false, showCost: true, now: now) == PanelFooter()
+              && PanelFooter.make(limits: nil, todayCost: 0, showLimits: false, showCost: true, now: now).isEmpty,
+              "with limits off and no cost (or both off) the footer is empty and left out")
+        // Limits on but none reported yet: a short hint instead of nothing, so the setting doesn't look broken.
+        let waiting = PanelFooter.make(limits: nil, todayCost: nil, showLimits: true, showCost: true, now: now)
+        check(!waiting.isEmpty && waiting.limits.isEmpty && waiting.today == nil
+              && waiting.limitsHint == "Plan limits appear after Claude Code's next reply",
+              "with limits on and none reported yet the footer says when they will show")
+        check(full.limitsHint == nil && passed.limitsHint == nil
+              && PanelFooter.make(limits: nil, todayCost: nil, showLimits: false, showCost: false, now: now).limitsHint == nil,
+              "no limits hint once limits are reported, or with limits off")
         let costOnly = PanelFooter.make(limits: nil, todayCost: 1.5, showLimits: true, showCost: true, now: now)
-        check(costOnly.limits.isEmpty && costOnly.today == "$1.50" && !costOnly.isEmpty,
-              "with no limits data yet the footer still shows today's total, without placeholders")
+        check(costOnly.limits.isEmpty && costOnly.today == "$1.50" && costOnly.limitsHint != nil && !costOnly.isEmpty,
+              "with no limits data yet the footer shows the hint and today's total")
+        let view = source("Sources/MacIsland/UI/Panel/PanelFooterView.swift")
+        check(view.contains("footer.limitsHint"), "the footer view draws the limits hint")
     }
 
     // MARK: One footer for every page

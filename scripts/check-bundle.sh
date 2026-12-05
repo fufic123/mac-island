@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Checks that an app bundle (or the one inside a DMG) copies anywhere without anyone else's
 # rights: owned by the builder (not root), plain modes (no setuid/setgid/sticky, nothing
-# group/world-writable), no ACLs, no extended attributes, a valid signature; and for a DMG, a
-# compressed read-only image whose Applications link points at /Applications.
+# group/world-writable), no ACLs, no extended attributes, a valid signature, a universal signed jq
+# for the hooks; and for a DMG, a compressed read-only image whose Applications link points at
+# /Applications.
 #   scripts/check-bundle.sh build/MacIsland.app
 #   scripts/check-bundle.sh --dmg build/MacIsland.dmg
 set -euo pipefail
@@ -31,6 +32,17 @@ check_app() {
   attrs=$(xattr -lr "$app" 2>/dev/null | grep -v 'com.apple.quarantine' || true)
   [ -z "$attrs" ] || bad "extended attributes: $(echo "$attrs" | head -3)"
   codesign --verify --strict --deep "$app" 2>/dev/null || bad "signature of $app doesn't verify"
+  # The jq the hooks fall back on: both architectures, signed, and it runs.
+  local jq="$app/Contents/Helpers/jq"
+  if [ -x "$jq" ]; then
+    local archs=" $(lipo -archs "$jq" 2>/dev/null) "
+    case "$archs" in *" arm64 "*) ;; *) bad "$jq has no arm64 slice" ;; esac
+    case "$archs" in *" x86_64 "*) ;; *) bad "$jq has no x86_64 slice" ;; esac
+    codesign --verify --strict "$jq" 2>/dev/null || bad "signature of $jq doesn't verify"
+    [ "$(printf '{"a":[1,2]}' | "$jq" -c '.a | length' 2>/dev/null)" = 2 ] || bad "$jq doesn't run"
+  else
+    bad "no bundled jq at $jq"
+  fi
 }
 
 if [ "${1:-}" = "--dmg" ]; then

@@ -16,6 +16,15 @@ await_reply=false
 payload=$(cat)
 [ -n "$payload" ] || exit 0
 
+# jq: the copy Mac Island installs (works on any macOS, whatever PATH Claude Code runs with), else
+# one on PATH, macOS 15's built-in one or Homebrew's. A plain file test first, so it costs nothing.
+JQ="$HOME/.mac-island/bin/jq"
+if [ ! -x "$JQ" ]; then
+  JQ=$(command -v jq 2>/dev/null) || JQ=""
+  for c in /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq; do [ -z "$JQ" ] && [ -x "$c" ] && JQ=$c; done
+fi
+[ -n "$JQ" ] || exit 0
+
 # Claude Desktop's Code sessions have no terminal; any TERM_PROGRAM they carry is inherited from
 # whatever launched the app. Name the host instead, so a click focuses Claude Desktop.
 term="${TERM_PROGRAM:-}"
@@ -36,9 +45,9 @@ for _ in 1 2 3 4; do
 done
 case "$pid" in ''|*[!0-9]*) pid=null ;; esac
 
-event=$(printf '%s' "$payload" | jq -r '.hook_event_name // empty' 2>/dev/null)
+event=$(printf '%s' "$payload" | "$JQ" -r '.hook_event_name // empty' 2>/dev/null)
 if $await_reply && [ "$event" != "Stop" ]; then exit 0; fi
-cwd=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)
+cwd=$(printf '%s' "$payload" | "$JQ" -r '.cwd // empty' 2>/dev/null)
 
 # Resolved here rather than in the app: the terminal already has access to protected
 # folders like ~/Documents, while the app reading them would trigger a TCC prompt.
@@ -66,15 +75,15 @@ if ! $await_reply && [ "$event" != "PermissionRequest" ] && [ "${project#/}" != 
   fi
   if [ -n "$crons_sig" ] && [ "$crons_sig" != "$(cat "$crons_cache" 2>/dev/null)" ]; then
     if [ "$crons_sig" = "none" ]; then
-      crons=$(jq -cn --arg p "$project" '{project: $p, contents: null}' 2>/dev/null)
+      crons=$("$JQ" -cn --arg p "$project" '{project: $p, contents: null}' 2>/dev/null)
     elif [ "$(wc -c < "$crons_file" 2>/dev/null)" -le 262144 ] 2>/dev/null; then
-      crons=$(jq -cn --arg p "$project" --rawfile c "$crons_file" '{project: $p, contents: $c}' 2>/dev/null)
+      crons=$("$JQ" -cn --arg p "$project" --rawfile c "$crons_file" '{project: $p, contents: $c}' 2>/dev/null)
     fi
   fi
 fi
 
 # Where the island can type a reply: the multiplexer pane or terminal window running Claude.
-terminal=$(jq -cn --arg tmux "${TMUX:-}" --arg tmux_pane "${TMUX_PANE:-}" \
+terminal=$("$JQ" -cn --arg tmux "${TMUX:-}" --arg tmux_pane "${TMUX_PANE:-}" \
   --arg kitty_window_id "${KITTY_WINDOW_ID:-}" --arg kitty_listen_on "${KITTY_LISTEN_ON:-}" \
   --arg wezterm_pane "${WEZTERM_PANE:-}" --arg wezterm_unix_socket "${WEZTERM_UNIX_SOCKET:-}" \
   --arg iterm_session_id "${ITERM_SESSION_ID:-}" \
@@ -83,7 +92,7 @@ terminal=$(jq -cn --arg tmux "${TMUX:-}" --arg tmux_pane "${TMUX_PANE:-}" \
    | with_entries(select(.value != ""))' 2>/dev/null)
 
 envelope=$(printf '%s' "$payload" \
-  | jq -c --arg term "$term" --arg tty "$tty" --argjson pid "$pid" --arg branch "$branch" \
+  | "$JQ" -c --arg term "$term" --arg tty "$tty" --argjson pid "$pid" --arg branch "$branch" \
       --argjson await "$await_reply" --argjson hookpid $$ --argjson crons "${crons:-null}" \
       --argjson terminal "${terminal:-null}" \
       '{source: "claude", term_program: $term, tty: $tty, claude_pid: $pid, git_branch: $branch, await_reply: $await, hook_pid: $hookpid, payload: .}

@@ -189,7 +189,7 @@ On first launch Mac Island asks to connect to Claude Code. It adds hooks to `~/.
 
 **Updates.** Mac Island checks GitHub for a new release every 6 hours (or now, from the menu bar icon's **Check for Updates…**). When one is out and can install itself, the island shows **Update required** instead of the sessions until it is installed. It downloads the release, checks it is this app signed by the same certificate, and restarts on the new version; your hooks, settings and permissions stay. With **Automatically install updates** off (Settings → About), it waits for you to click **Update now**. If an update can't install on your Mac (no write access, signature, network), the island stays usable and shows **Update available** with a **Download** link to the release page. Versions 0.3.23 and older don't update to this scheme by themselves; install 0.3.24 once more with either option above.
 
-Requires a MacBook with a notch, macOS 14 or later, and `jq` (built into macOS 15 and later; `brew install jq` on 14).
+Requires a MacBook with a notch and macOS 14 or later. The app bundles `jq` for its Claude Code hooks (installed to `~/.mac-island/bin/jq`); running `scripts/install-hooks.sh` from a checkout uses the `jq` on your PATH (built into macOS 15 and later; `brew install jq` on 14).
 
 ## Build from source
 

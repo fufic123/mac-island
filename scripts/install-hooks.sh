@@ -11,6 +11,7 @@ STATUS_SRC="$(cd "$(dirname "$0")" && pwd)/island-statusline.sh"
 DIR="$HOME/.mac-island"
 HOOK="$DIR/hook.sh"
 STATUS="$DIR/statusline.sh"
+JQ_COPY="$DIR/bin/jq"
 ORIGINAL_STATUS="$DIR/statusline-original.json"
 SETTINGS="$HOME/.claude/settings.json"
 INSTALL=true
@@ -34,21 +35,40 @@ if $INSTALL; then
   rm -f "$STATUS"
   cp "$STATUS_SRC" "$STATUS"
   chmod +x "$STATUS"
+  # The app passes the jq it bundles (MAC_ISLAND_JQ), so the hooks work on a Mac without one and
+  # whatever PATH Claude Code runs with. Copied without extended attributes (a quarantine flag
+  # from the download would stop it running), and kept only if it runs.
+  if [ -n "${MAC_ISLAND_JQ:-}" ] && [ -x "$MAC_ISLAND_JQ" ]; then
+    mkdir -p "$DIR/bin"
+    rm -f "$JQ_COPY"
+    if cp -X "$MAC_ISLAND_JQ" "$JQ_COPY" 2>/dev/null; then
+      chmod 755 "$JQ_COPY"
+      xattr -c "$JQ_COPY" 2>/dev/null || true
+      "$JQ_COPY" -n 1 >/dev/null 2>&1 || rm -f "$JQ_COPY"
+    fi
+  fi
 fi
+
+# The same jq the hooks use (see island-hook.sh).
+JQ=""
+for c in "$JQ_COPY" "$(command -v jq 2>/dev/null || true)" /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq; do
+  [ -n "$c" ] && [ -x "$c" ] && { JQ=$c; break; }
+done
+[ -n "$JQ" ] || { echo "jq isn't installed (built into macOS 15 and later; brew install jq on 14)." >&2; exit 1; }
 
 mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 cp "$SETTINGS" "$SETTINGS.bak"
 
 # Someone else's status line is kept aside for ours to run (and to restore on uninstall).
-current_status=$(jq -c '.statusLine // empty' "$SETTINGS")
+current_status=$("$JQ" -c '.statusLine // empty' "$SETTINGS")
 if $INSTALL && [ -n "$current_status" ] && ! printf '%s' "$current_status" | grep -q '.mac-island/statusline.sh'; then
   printf '%s\n' "$current_status" > "$ORIGINAL_STATUS"
 fi
 original_status=$( [ -f "$ORIGINAL_STATUS" ] && cat "$ORIGINAL_STATUS" || echo null)
 
 tmp=$(mktemp)
-jq --arg cmd "$HOOK" --arg status "$STATUS" --argjson original "$original_status" --argjson events "$EVENTS" --argjson toolEvents "$TOOL_EVENTS" --argjson install "$INSTALL" '
+"$JQ" --arg cmd "$HOOK" --arg status "$STATUS" --argjson original "$original_status" --argjson events "$EVENTS" --argjson toolEvents "$TOOL_EVENTS" --argjson install "$INSTALL" '
   def ours: (.command // "") | contains(".mac-island/hook.sh");
   def strip: map(.hooks |= map(select(ours | not))) | map(select(.hooks | length > 0));
   # PermissionRequest waits for Allow/Deny from the island, as long as a terminal prompt would.
@@ -76,6 +96,6 @@ mv "$tmp" "$SETTINGS"
 if $INSTALL; then
   echo "Installed Mac Island hooks -> $HOOK (backup: $SETTINGS.bak)"
 else
-  rm -f "$HOOK" "$STATUS" "$ORIGINAL_STATUS" "$DIR/limits.json"
+  rm -f "$HOOK" "$STATUS" "$ORIGINAL_STATUS" "$DIR/limits.json" "$JQ_COPY"
   echo "Removed Mac Island hooks (backup: $SETTINGS.bak)"
 fi

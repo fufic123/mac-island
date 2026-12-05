@@ -1,7 +1,8 @@
 import Foundation
 
 /// The Mac Island hooks in Claude Code's settings: whether they're there, and installing them
-/// with the bundled install-hooks.sh (which needs jq).
+/// with the bundled install-hooks.sh. The hooks need jq: the app bundles one and installs it to
+/// ~/.mac-island/bin/jq, so they work on any Mac and whatever PATH Claude Code runs with.
 enum ClaudeHooks {
     static let settingsFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/settings.json")
@@ -15,7 +16,7 @@ enum ClaudeHooks {
     /// The hooks were installed by an older version: the reply hook lacks its long timeout, so
     /// Claude kills it after 10 minutes and replies typed later never arrive.
     static var isOutdated: Bool {
-        if hookScriptIsStale { return true }
+        if hookScriptIsStale || jqIsStale { return true }
         guard let data = try? Data(contentsOf: settingsFile),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return false }
@@ -48,11 +49,25 @@ enum ClaudeHooks {
         return (try? Data(contentsOf: installed)) != want
     }
 
-    /// Where jq lives: built into macOS 15+, or Homebrew's on Apple silicon and Intel.
+    /// The jq the app carries (Contents/Helpers/jq, added by scripts/bundle.sh); nil in a dev build.
+    static var bundledJQ: URL? {
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/jq")
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
+    /// The bundled jq isn't installed to ~/.mac-island/bin/jq yet (installs from before it was
+    /// bundled, whose hooks silently did nothing without a jq on Claude Code's PATH) or is another one.
+    private static var jqIsStale: Bool {
+        guard let bundled = bundledJQ, let want = try? Data(contentsOf: bundled) else { return false }
+        let installed = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".mac-island/bin/jq")
+        return (try? Data(contentsOf: installed)) != want
+    }
+
+    /// Where else jq lives: built into macOS 15+, or Homebrew's on Apple silicon and Intel.
     private static let jqLocations = ["/usr/bin/jq", "/opt/homebrew/bin/jq", "/usr/local/bin/jq"]
 
     static var hasJQ: Bool {
-        jqLocations.contains { FileManager.default.isExecutableFile(atPath: $0) }
+        bundledJQ != nil || jqLocations.contains { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Runs install-hooks.sh off the main thread. Returns an error message, or nil on success.
@@ -70,6 +85,8 @@ enum ClaudeHooks {
         // Apps get a minimal PATH; add Homebrew's so a brew-installed jq is found.
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        // The installer copies it to ~/.mac-island/bin/jq, where the hooks look first.
+        if let jq = bundledJQ { env["MAC_ISLAND_JQ"] = jq.path }
         process.environment = env
         let errors = Pipe()
         process.standardError = errors

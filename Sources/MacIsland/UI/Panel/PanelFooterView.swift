@@ -3,7 +3,8 @@ import IslandCore
 
 /// The panel's footer, one for every page: the plan's 5-hour and weekly limits and today's total.
 /// PagedPanel draws it once, under the page strip, so it stays put while the pages slide and
-/// never scrolls with them. Draws nothing when the footer is empty (see PanelFooter.isEmpty).
+/// never scrolls with them. Until limits are reported it says when they will show. Draws nothing
+/// when the footer is empty (see PanelFooter.isEmpty).
 struct PanelFooterView: View, Equatable {
     let footer: PanelFooter
 
@@ -15,6 +16,14 @@ struct PanelFooterView: View, Equatable {
                         ForEach(footer.limits, id: \.title) { row($0) }
                     }
                     .help("Your Claude plan's usage, as Claude Code last reported it")
+                } else if let hint = footer.limitsHint {
+                    HStack {
+                        Text(hint)
+                        Spacer()
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Crystal.tertiary)
+                    .help("Claude Code reports your plan's 5-hour and weekly limits (Pro and Max plans) to Mac Island's status line with each reply")
                 }
                 if let today = footer.today {
                     HStack {

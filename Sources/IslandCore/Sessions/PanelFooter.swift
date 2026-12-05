@@ -27,14 +27,20 @@ public struct PanelFooter: Equatable, Sendable {
     public var limits: [Limit] = []
     /// "Total today" in dollars ("$12.34"); nil when off or nothing was spent.
     public var today: String?
+    /// Plan limits are on but none were reported yet: says when they will show, so the setting
+    /// doesn't look broken. Claude Code hands them to the island's status line with each reply.
+    public var limitsHint: String?
 
-    /// Nothing to show: no limits reported yet (or turned off) and no cost. The footer is then
-    /// left out entirely, on every page alike: no placeholder, no divider.
-    public var isEmpty: Bool { limits.isEmpty && today == nil }
+    public static let noLimitsYet = "Plan limits appear after Claude Code's next reply"
 
-    public init(limits: [Limit] = [], today: String? = nil) {
+    /// Nothing to show: limits turned off and no cost. The footer is then left out entirely, on
+    /// every page alike: no placeholder, no divider.
+    public var isEmpty: Bool { limits.isEmpty && today == nil && limitsHint == nil }
+
+    public init(limits: [Limit] = [], today: String? = nil, limitsHint: String? = nil) {
         self.limits = limits
         self.today = today
+        self.limitsHint = limitsHint
     }
 
     /// The footer for the panel. Takes no page: every page shows this same value.
@@ -51,6 +57,7 @@ public struct PanelFooter: Equatable, Sendable {
             }
             footer.limits = [limit("5-hour limit", limits.fiveHour), limit("Weekly limit", limits.sevenDay)].compactMap { $0 }
         }
+        if showLimits, footer.limits.isEmpty { footer.limitsHint = noLimitsYet }
         if showCost, let cost = todayCost, cost > 0 { footer.today = Self.cost(cost) }
         return footer
     }
