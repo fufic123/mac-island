@@ -47,6 +47,6 @@ func runGeometryChecks() {
     let open = IslandGeometry.hoverRect(screenMaxY: top, midX: 1000, size: CGSize(width: 440, height: 300), expanded: true)
     check(open.minY == top - 300 && open.minX == 1000 - 220 && open.width == 440, "open: exactly the panel, no slack")
 
-    // A pass through the menu bar on the way to a tab doesn't open it, yet it still feels quick.
-    check(IslandGeometry.expandDelay >= 0.2 && IslandGeometry.expandDelay <= 0.35, "expand dwell is 0.2–0.35 s")
+    // Hover opens the island fast.
+    check(IslandGeometry.expandDelay == 0.12, "expand dwell is 0.12 s")
 }

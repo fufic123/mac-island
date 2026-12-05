@@ -12,9 +12,8 @@ public enum IslandGeometry {
     /// Extra slack beside the collapsed island so it's easy to hit. Never below it: there the
     /// cursor is over the window under the menu bar (a browser's tabs), and opening would eat the click.
     public static let hoverSlop: CGFloat = 8
-    /// Dwell before the cursor opens the island, so passing through the menu bar on the way to
-    /// a tab or menu doesn't open it.
-    public static let expandDelay: Double = 0.25
+    /// Short dwell before the cursor opens the island, so a quick pass doesn't open it.
+    public static let expandDelay: Double = 0.12
 
     /// The menu bar's height from the screen's top edge and its visible frame's top. An
     /// auto-hidden menu bar leaves no gap, and an implausible one isn't trusted: then the system's
