@@ -47,11 +47,19 @@ struct IslandView: View {
             }
             // Content is laid out once at its final size and only revealed by the animating
             // silhouette, instead of being re-laid-out (scroll view and all) on every frame.
-            content
+            compactContent
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .transaction { $0.animation = nil }
                 .frame(width: size.width, height: size.height, alignment: .top)
                 .clipShape(shape)
+            // Peek and panel text is masked by the black body itself: clipped to the collapsed
+            // island (wider than the notch) instead, it showed over the menu bar beside the notch
+            // while the body shrank into it on close.
+            expandedContent
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .transaction { $0.animation = nil }
+                .frame(width: size.width, height: size.height, alignment: .top)
+                .mask(alignment: .top) { bodyShape.frame(width: bodyWidth, height: bodyHeight) }
             border(radius: radius)
         }
         .frame(width: size.width, height: size.height)
@@ -94,19 +102,29 @@ struct IslandView: View {
 
     /// Carries its own animation, since the content's layout transaction is not animated.
     private static let fade = AnyTransition.opacity.animation(.easeOut(duration: 0.18))
+    /// Peek and panel content fades in as before but is gone well before the body reaches the
+    /// notch on close (`Crystal.collapse`), so no text lingers.
+    private static let closeFade = AnyTransition.asymmetric(
+        insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.18)),
+        removal: AnyTransition.opacity.animation(.easeOut(duration: 0.08)))
 
     @ViewBuilder
-    private var content: some View {
+    private var compactContent: some View {
+        if model.mode == .compact, model.showsBar {
+            CompactContent(model: model)
+                .transition(Self.fade)
+        }
+    }
+
+    @ViewBuilder
+    private var expandedContent: some View {
         switch model.mode {
         case .compact:
-            if model.showsBar {
-                CompactContent(model: model)
-                    .transition(Self.fade)
-            }
+            EmptyView()
         case .peek:
             if let peek = model.peek {
                 PeekContent(peek: peek, headerHeight: model.notchHeight, notchWidth: model.notchWidth)
-                    .transition(Self.fade)
+                    .transition(Self.closeFade)
             }
         case .panel:
             // At the panel's own size, which it keeps while it fades out on close. Laid out at
@@ -115,7 +133,7 @@ struct IslandView: View {
             PanelContent(model: model, onFocus: onFocus, onDecide: onDecide, onReply: onReply,
                          onOnboarding: onOnboarding)
                 .frame(width: model.panelSize.width, height: model.panelSize.height, alignment: .top)
-                .transition(Self.fade)
+                .transition(Self.closeFade)
         }
     }
 

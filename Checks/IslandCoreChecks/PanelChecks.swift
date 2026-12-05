@@ -111,6 +111,33 @@ func runPanelChecks() {
               "the black body and the panel's edge share one size")
     }
 
+    // MARK: Closing: the panel's text never shows outside the shrinking body, and is gone first
+    // Clipped to the collapsed island (wider than the notch) and fading over 0.18s, the text
+    // showed over the menu bar beside the body shrinking into the notch for a moment on close.
+    do {
+        let island = source("Sources/MacIsland/UI/Island/IslandView.swift")
+        let crystal = source("Sources/MacIsland/UI/DesignSystem/Crystal.swift")
+        let expanded = island.components(separatedBy: "expandedContent\n").dropFirst().first?
+            .components(separatedBy: "border(radius:").first ?? ""
+        check(expanded.contains(".mask(alignment: .top) { bodyShape.frame(width: bodyWidth, height: bodyHeight) }")
+              && !expanded.contains(".clipShape(shape)"),
+              "peek and panel content is masked by the black body, so no text is drawn outside it while it shrinks")
+        let expandedBody = island.components(separatedBy: "private var expandedContent").dropFirst().first?
+            .components(separatedBy: "/// One rim").first ?? ""
+        check(expandedBody.contains("case .panel:") && expandedBody.contains("case .peek:")
+              && expandedBody.components(separatedBy: ".transition(Self.closeFade)").count == 3,
+              "peek and panel content use the close fade")
+        func seconds(_ text: String, after marker: String) -> Double? {
+            guard let tail = text.components(separatedBy: marker).dropFirst().first,
+                  let range = tail.range(of: "duration: ") else { return nil }
+            return Double(tail[range.upperBound...].prefix(while: { $0.isNumber || $0 == "." }))
+        }
+        let fadeOut = seconds(island, after: "removal: AnyTransition.opacity.animation(")
+        let collapse = seconds(crystal, after: "static let collapse =")
+        check(fadeOut != nil && collapse != nil && fadeOut! <= collapse! / 2,
+              "the content's close fade (\(fadeOut ?? -1)s) ends well before the body's collapse (\(collapse ?? -1)s)")
+    }
+
     // MARK: Jobs page order: action required, today (unread first), running, earlier, upcoming
     do {
         let jobs = JobsStore(jobsRoot: nowhere, desktopBase: nowhere, cronConfig: nowhere, transcriptsRoot: nowhere, chatsRoot: nowhere)
