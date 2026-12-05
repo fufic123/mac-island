@@ -118,7 +118,11 @@ struct IslandView: View {
             EmptyView()
         case .peek:
             if let peek = model.peek {
+                // At the peek's own size while it fades out, like the panel: laid out at the next
+                // mode's size instead (the collapsed island, or the panel), its glyph and line jumped.
+                let layout = IslandFrames.contentLayout(for: .peek, peek: model.peekSize, panel: model.panelSize) ?? model.peekSize
                 PeekContent(peek: peek, headerHeight: model.notchHeight, notchWidth: model.notchWidth)
+                    .frame(width: layout.width, height: layout.height, alignment: .top)
                     .transition(Self.closeFade)
             }
         case .panel:
