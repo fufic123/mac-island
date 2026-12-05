@@ -85,6 +85,17 @@ func runPanelChecks() {
         check(!modifier.contains("Footer"), "the swipe's offset modifier never touches the footer")
     }
 
+    // MARK: Closing: the panel fades out at its own size
+    // Laid out at the collapsed island's size while it faded out, the panel squeezed its footer
+    // (the limits' coloured bars) up under the notch, where it lingered after the edge shrank past.
+    do {
+        let island = source("Sources/MacIsland/UI/Island/IslandView.swift")
+        let panelCase = island.components(separatedBy: "case .panel:").dropFirst().first(where: { $0.contains("PanelContent(") })?
+            .components(separatedBy: ".transition(").first ?? ""
+        check(panelCase.contains(".frame(width: model.panelSize.width, height: model.panelSize.height, alignment: .top)"),
+              "the open panel keeps its own size while it fades out on close, so its footer never jumps under the notch")
+    }
+
     // MARK: Jobs page order: action required, today (unread first), running, earlier, upcoming
     do {
         let jobs = JobsStore(jobsRoot: nowhere, desktopBase: nowhere, cronConfig: nowhere, transcriptsRoot: nowhere, chatsRoot: nowhere)

@@ -100,8 +100,12 @@ struct IslandView: View {
                     .transition(Self.fade)
             }
         case .panel:
+            // At the panel's own size, which it keeps while it fades out on close. Laid out at
+            // the collapsed island's size instead, the footer (the limits' coloured bars) jumped
+            // up under the notch and lingered there after the island's edge had shrunk past it.
             PanelContent(model: model, onFocus: onFocus, onDecide: onDecide, onReply: onReply,
                          onOnboarding: onOnboarding)
+                .frame(width: model.panelSize.width, height: model.panelSize.height, alignment: .top)
                 .transition(Self.fade)
         }
     }
