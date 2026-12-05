@@ -26,8 +26,18 @@ enum Crystal {
     static func mono(_ size: CGFloat) -> Font { .system(size: size, design: .monospaced) }
 
     /// Expand spring and the faster, bounce-free collapse.
-    static let expand = Animation.spring(response: 0.38, dampingFraction: 0.82)
-    static let collapse = Animation.easeOut(duration: 0.24)
+    static let expand = Animation(IslandMotion.expand)
+    static let collapse = Animation(IslandMotion.collapse)
+}
+
+extension Animation {
+    /// The SwiftUI animation for one of IslandMotion's curves.
+    init(_ curve: IslandMotion.Curve) {
+        switch curve {
+        case let .spring(response, damping): self = .spring(response: response, dampingFraction: damping)
+        case let .easeOut(duration): self = .easeOut(duration: duration)
+        }
+    }
 }
 
 /// Each island state is a stone with its own light.

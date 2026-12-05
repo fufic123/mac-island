@@ -197,8 +197,8 @@ final class IslandModel {
     /// Called when an open, close or peek animation starts, with how long it runs.
     @ObservationIgnored var onTransition: ((TimeInterval) -> Void)?
     /// How long Crystal.expand (a spring) and Crystal.collapse take to settle.
-    static let expandDuration: TimeInterval = 0.55
-    static let collapseDuration: TimeInterval = 0.3
+    static let expandDuration: TimeInterval = IslandMotion.expandSettle
+    static let collapseDuration: TimeInterval = IslandMotion.collapseSettle
 
     var isTransitioning: Bool { TransitionClock.isAnimating(until: transitionEndsAt, now: .now) }
 
@@ -449,24 +449,25 @@ final class IslandModel {
         store.reply(sessionId: session.id, text: text)
     }
 
-    enum Mode { case compact, peek, panel }
+    typealias Mode = IslandMode
 
+    // Sizes live in IslandLayout, where the checks see them.
     static let coordinateSpace = "island"
-    static let compactWidth: CGFloat = 300
-    static let compactRadius: CGFloat = 14
+    static let compactWidth = IslandLayout.compactWidth
+    static let compactRadius = IslandLayout.compactRadius
     /// Bottom corner radius of the MacBook's hardware notch.
-    static let notchCornerRadius: CGFloat = 8
+    static let notchCornerRadius = IslandLayout.notchCornerRadius
     /// The compact rim's width; the island extends this far below the notch so the line shows.
-    static let notchRimWidth: CGFloat = IslandGeometry.rimWidth
-    static let peekWidth: CGFloat = 400
-    static let peekRowHeight: CGFloat = 38
-    static let tallPeekBodyHeight: CGFloat = 60
-    static let peekRadius: CGFloat = 26
-    static let panelWidth: CGFloat = 440
-    static let panelMaxHeight: CGFloat = 620
-    static let panelRadius: CGFloat = 34
+    static let notchRimWidth = IslandLayout.rimWidth
+    static let peekWidth = IslandLayout.peekWidth
+    static let peekRowHeight = IslandLayout.peekRowHeight
+    static let tallPeekBodyHeight = IslandLayout.tallPeekBodyHeight
+    static let peekRadius = IslandLayout.peekRadius
+    static let panelWidth = IslandLayout.panelWidth
+    static let panelMaxHeight = IslandLayout.panelMaxHeight
+    static let panelRadius = IslandLayout.panelRadius
     /// Room around the island inside the window for its shadow.
-    static let shadowPadding: CGFloat = 60
+    static let shadowPadding = IslandLayout.shadowPadding
 
     var mode: Mode {
         if isExpanded { return .panel }
@@ -490,16 +491,16 @@ final class IslandModel {
     /// centred on the notch; the clock grows in place, and hit-testing leaves out the empty
     /// room and a hidden clock's slot (see `compactHitInsets`).
     var compactSize: CGSize {
-        showsBar
-            ? CGSize(width: compactBaseWidth + compactDotRoom * 2, height: notchHeight + Self.notchRimWidth)
-            : CGSize(width: notchWidth, height: notchHeight)
+        IslandLayout.compactSize(notch: notchSize, showsBar: showsBar, dotRoom: compactDotRoom)
     }
 
     /// The collapsed island without its outer dots: the glyph and count badges sit at its edges.
-    var compactBaseWidth: CGFloat { max(Self.compactWidth, notchWidth + 88) }
+    var compactBaseWidth: CGFloat { IslandLayout.compactBaseWidth(notchWidth: notchWidth) }
+
+    var notchSize: CGSize { CGSize(width: notchWidth, height: notchHeight) }
 
     /// Diameter of the collapsed island's round badges and dots.
-    var compactBadgeDiameter: CGFloat { min(24, notchHeight + Self.notchRimWidth - 8) }
+    var compactBadgeDiameter: CGFloat { IslandLayout.compactBadgeDiameter(notchHeight: notchHeight) }
 
     /// Gap between a badge and the status dot beyond it.
     static let compactDotGap: CGFloat = 6
@@ -616,19 +617,17 @@ final class IslandModel {
     }
 
     var peekSize: CGSize {
-        let body = peek?.isTall == true ? Self.tallPeekBodyHeight : Self.peekRowHeight + 4
-        return CGSize(width: Self.peekWidth, height: notchHeight + body)
+        IslandLayout.peekSize(notchHeight: notchHeight, tall: peek?.isTall == true)
     }
 
     var panelSize: CGSize {
-        let height = notchHeight + max(panelBodyHeight, heldBodyHeight, 40) + panelFooterHeight
-        return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
+        IslandLayout.panelSize(notchHeight: notchHeight, bodyHeight: panelBodyHeight, heldBodyHeight: heldBodyHeight,
+                               footerHeight: panelFooterHeight)
     }
 
     /// The open panel at its current page's own height, ignoring a held height.
     var naturalPanelSize: CGSize {
-        let height = notchHeight + max(panelBodyHeight, 40) + panelFooterHeight
-        return CGSize(width: Self.panelWidth, height: min(height, Self.panelMaxHeight))
+        IslandLayout.panelSize(notchHeight: notchHeight, bodyHeight: panelBodyHeight, footerHeight: panelFooterHeight)
     }
 
     var currentSize: CGSize {
@@ -639,20 +638,16 @@ final class IslandModel {
         }
     }
 
-    var currentRadius: CGFloat {
-        switch mode {
-        case .compact: Self.compactRadius
-        case .peek: Self.peekRadius
-        case .panel: Self.panelRadius
-        }
+    var currentRadius: CGFloat { IslandLayout.radius(mode) }
+
+    /// Every frame the island's view draws in the current mode.
+    func frames(glass: Bool) -> IslandFrames {
+        IslandFrames.make(mode: mode, glass: glass, notch: notchSize, compact: compactSize, peek: peekSize, panel: panelSize)
     }
 
     /// Fixed window size that fits the largest island plus its shadow.
     var windowSize: CGSize {
-        CGSize(
-            width: Self.panelWidth + Self.shadowPadding * 2,
-            height: Self.panelMaxHeight + Self.shadowPadding
-        )
+        IslandLayout.windowSize
     }
 
     /// How long a finished turn keeps the amethyst light before the island goes to sleep.
