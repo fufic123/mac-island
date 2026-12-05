@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TAG=${1:?usage: release.sh <tag>}
 
+# Never release with a failing check (the idle-state suite among them).
+swift run IslandCoreChecks | grep -v '^✔' || { echo "IslandCoreChecks failed: not releasing" >&2; exit 1; }
 ./scripts/bundle.sh
 rm -f build/MacIsland.zip
 ditto -c -k --keepParent build/MacIsland.app build/MacIsland.zip
