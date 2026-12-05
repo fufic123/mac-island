@@ -46,11 +46,23 @@ struct CompactContent: View {
         let margin = (height - diameter) / 2
         HStack(spacing: IslandModel.compactDotGap) {
             jobsClock(diameter: diameter)
-            Bubble(gem: gem, diameter: diameter) { glyph(for: gem) }
+            let agents = model.store.listed.reduce(0) { $0 + $1.runningAgents }
+            // A workflow's progress rings the glyph's own bubble (see WorkflowOrbit).
+            let orbit = WorkflowOrbit.compactBubble(model.store.listed.flatMap { $0.workflowsShown(at: model.clock) },
+                                                    agents: agents, islandRunning: gem == .emerald,
+                                                    islandAlert: gem == .amber || gem == .ruby)
+            Bubble(gem: orbit.center == .check ? .amethyst : gem, diameter: diameter) { center(orbit.center, gem: gem) }
+                .overlay {
+                    if let ring = orbit.ring {
+                        OrbitRing(ring: ring, diameter: diameter + 4, lineWidth: 2.5)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(Crystal.expand, value: orbit.ring == nil)
                 .overlay(alignment: .topTrailing) {
-                    let agents = model.store.listed.reduce(0) { $0 + $1.runningAgents }
-                    if agents > 0 {
-                        // Running subagents and workflow agents across all sessions.
+                    // Running subagents and workflow agents across all sessions; inside the ring
+                    // when it counts them itself.
+                    if agents > 0, orbit.center != .count(agents) {
                         Text("\(agents)")
                             .font(.system(size: 9, weight: .bold).monospacedDigit())
                             .foregroundStyle(.black)
@@ -132,6 +144,23 @@ struct CompactContent: View {
         if gem == .amber { return "Jobs, one needs you" }
         if blinks { return "Jobs, a finished run's response is unread" }
         return gem == .emerald ? "Jobs running" : "Jobs"
+    }
+
+    /// Inside the glyph's bubble: its glyph, or with a workflow ringing it, the agents at work or
+    /// a check once it's done.
+    @ViewBuilder
+    private func center(_ center: WorkflowOrbit.CompactCenter, gem: Gem) -> some View {
+        switch center {
+        case .glyph:
+            glyph(for: gem)
+        case .count(let n):
+            Text("\(n)")
+                .font(.system(size: n > 99 ? 8 : 10, weight: .bold).monospacedDigit())
+                .foregroundStyle(Crystal.emerald)
+                .contentTransition(.numericText())
+        case .check:
+            Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 12, weight: .bold)
+        }
     }
 
     @ViewBuilder

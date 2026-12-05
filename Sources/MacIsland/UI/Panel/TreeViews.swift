@@ -205,54 +205,6 @@ struct TreeKids: View {
     }
 }
 
-/// A dynamic workflow in the tree: its name, phase and agents back ("Areas · 6/8") over a thin
-/// bar, and the agents still at work, in one line rather than a row each.
-struct WorkflowNode: View {
-    let run: WorkflowRun
-    let now: Date
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            TreeLine(kind: "Workflow", time: Clock.format((run.finishedAt ?? now).timeIntervalSince(run.startedAt))) {
-                if run.isRunning {
-                    Equalizer().scaleEffect(0.7)
-                } else {
-                    Glyph(symbol: "checkmark", color: Crystal.amethyst, size: 13, weight: .bold)
-                }
-            } text: {
-                Text(run.name).foregroundStyle(run.isRunning ? Crystal.body : Crystal.secondary)
-                    + Text("  " + (run.isRunning ? (run.detail.nilIfEmpty ?? "Starting…") : "done" + (run.total > 0 ? " · \(run.done)/\(run.total)" : "")))
-                    .foregroundStyle(run.isRunning ? Crystal.tertiary : Crystal.amethystText)
-            }
-            if run.total > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Crystal.button)
-                        Capsule()
-                            .fill(run.isRunning ? Crystal.emerald : Crystal.amethyst)
-                            .frame(width: max(run.progress > 0 ? 3 : 0, geo.size.width * (run.isRunning ? run.progress : 1)))
-                    }
-                }
-                .frame(height: 3)
-                .padding(.leading, 22)
-                .padding(.trailing, 2)
-                .padding(.bottom, run.isRunning && !run.runningLabels.isEmpty ? 4 : 7)
-                .animation(.easeOut(duration: 0.35), value: run.progress)
-            }
-            if run.isRunning, !run.runningLabels.isEmpty {
-                Text(run.runningLabels.joined(separator: " · "))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Crystal.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.leading, 22)
-                    .padding(.bottom, 6)
-                    .help(run.runningLabels.joined(separator: "\n"))
-            }
-        }
-    }
-}
-
 /// The tree's left rule and indent: under a row it starts at the row's text; inside the tree it
 /// steps in a little more.
 struct TreeIndent: ViewModifier {
