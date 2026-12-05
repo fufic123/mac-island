@@ -21,6 +21,8 @@ public struct TranscriptState: Sendable {
     public var lastMessage: String?
     /// Time of the last prompt the user typed.
     public var lastPromptAt: Date?
+    /// Read as idle only because a working turn went quiet past `workingQuietLimit`.
+    public var wentQuiet = false
 
     public init(sessionId: String, path: String, modified: Date, cwd: String? = nil, phase: Phase = .idle) {
         self.sessionId = sessionId
@@ -98,7 +100,10 @@ public enum TranscriptScanner {
     /// A working turn that has gone quiet for too long counts as idle.
     static func aged(_ state: TranscriptState, now: Date) -> TranscriptState {
         var state = state
-        if state.phase == .working, now.timeIntervalSince(state.lastAt ?? .distantPast) > workingQuietLimit { state.phase = .idle }
+        if state.phase == .working, now.timeIntervalSince(state.lastAt ?? .distantPast) > workingQuietLimit {
+            state.phase = .idle
+            state.wentQuiet = true
+        }
         return state
     }
 

@@ -47,6 +47,18 @@ public enum Transcript {
         return (description, obj["agentType"] as? String, parent)
     }
 
+    /// Whether Claude Code's metadata says how the subagent was launched and not yet that it
+    /// finished. Such a subagent ends a turn (and gets a SubagentStop) whenever it waits on a
+    /// background task or monitor of its own; only "finished" or its handback ends it (see `subagent`).
+    public static func subagentAwaitsFinish(sessionTranscript: String?, agentId: String) -> Bool {
+        guard let path = sessionTranscript, path.hasSuffix(".jsonl") else { return false }
+        let meta = String(path.dropLast(".jsonl".count)) + "/subagents/agent-\(agentId).meta.json"
+        guard let data = FileManager.default.contents(atPath: meta),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        return obj["requestShape"] != nil && obj["finished"] as? Bool != true
+    }
+
     public struct SubagentInfo: Sendable {
         public let id: String
         public let description: String

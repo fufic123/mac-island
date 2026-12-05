@@ -305,7 +305,11 @@ public final class SessionStore {
             }
             let i = p.agentId.flatMap { id in subagentIndex(&s, id: id, type: p.agentType, now: now) }
                 ?? s.subagents.firstIndex { $0.state == .running }
-            if let i {
+            if let i, let id = p.agentId, Transcript.subagentAwaitsFinish(sessionTranscript: s.transcriptPath, agentId: id) {
+                // Its turn ended on a wait of its own: still at work until its metadata or its
+                // handback says it finished (read by the subagent scan).
+                s.subagents[i].activity = nil
+            } else if let i {
                 s.subagents[i].state = .done
                 s.subagents[i].activity = nil
                 s.subagents[i].finishedAt = now
@@ -1212,7 +1216,7 @@ public final class SessionStore {
             if s.pid.map({ !livePids.contains($0) }) ?? true {
                 sessions[id] = nil
                 ended[id] = now
-            } else if s.status == .working {
+            } else if s.status == .working, !isBusyByRecord(s) {
                 sessions[id]?.status = .idle
                 sessions[id]?.activity = nil
                 sessions[id]?.turnStartedAt = nil
@@ -1239,6 +1243,9 @@ public final class SessionStore {
                     // Esc while Claude was thinking leaves the prompt as the transcript's last
                     // message; only a newer one starts the session again.
                     if s.wasInterrupted, state.phase == .working, (state.lastAt ?? .distantPast) <= s.lastEventAt { continue }
+                    // A long tool call writes nothing: while Claude Code's record says the turn
+                    // runs, a quiet transcript isn't a dead turn.
+                    if s.status == .working, state.wentQuiet, isBusyByRecord(s) { continue }
                     let wasWorking = s.status == .working
                     Self.fold(state, into: &s, now: now)
                     if wasWorking, s.status == .done, s.launchedBy == nil {
@@ -1315,6 +1322,12 @@ public final class SessionStore {
             sessions[state.sessionId] = s
             log.info("discovered session from its transcript: \(String(describing: s.status), privacy: .public)")
         }
+    }
+
+    /// Claude Code's record of the session's process says its turn is under way.
+    private func isBusyByRecord(_ s: AgentSession) -> Bool {
+        guard let pid = s.pid, let record = processRecord(pid) else { return false }
+        return record.sessionId == s.id && record.status == "busy"
     }
 
     private static func fold(_ state: TranscriptState, into s: inout AgentSession, now: Date) {
