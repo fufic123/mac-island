@@ -148,6 +148,19 @@ struct SettingsView: View {
             toggleRow("Show cost", Binding(get: { prefs.showCost }, set: { prefs.showCost = $0 }))
             note("What sessions would cost at API prices. On a Pro, Max or Team plan nothing is billed per token.")
         }
+        Section("Opening") {
+            toggleRow("Open on hover", Binding(get: { prefs.openOnHover }, set: { prefs.openOnHover = $0 }))
+            note("Off, the island opens only when you click it.")
+            pickerRow("Hover delay", Binding(get: { prefs.hoverDelay }, set: { prefs.hoverDelay = $0 }), segmented: true,
+                      enabled: prefs.openOnHover) {
+                ForEach(HoverDelay.allCases) { Text($0.title).tag($0) }
+            }
+            note("How long the cursor rests on the island before it opens.")
+            toggleRow("Hover area below island",
+                      Binding(get: { prefs.hoverSlopBelow }, set: { prefs.hoverSlopBelow = $0 }),
+                      enabled: prefs.openOnHover)
+            note("Also opens a few points below the island. Easier to hit, but aiming at a browser tab right under the menu bar may open it.")
+        }
     }
 
     @ViewBuilder
@@ -255,7 +268,7 @@ struct SettingsView: View {
     }
 
     private func pickerRow<Value: Hashable, Options: View>(
-        _ title: String, _ selection: Binding<Value>, segmented: Bool = false,
+        _ title: String, _ selection: Binding<Value>, segmented: Bool = false, enabled: Bool = true,
         @ViewBuilder options: () -> Options
     ) -> some View {
         LabeledContent(title) {
@@ -267,8 +280,9 @@ struct SettingsView: View {
                     picker.pickerStyle(.menu).fixedSize()
                 }
             }
-            .settingsPointer()
+            .settingsPointer(enabled)
         }
+        .disabled(!enabled)
     }
 }
 

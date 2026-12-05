@@ -34,12 +34,13 @@ public enum IslandGeometry {
 
     /// Hover hit zone in screen coordinates for an island of `size` hanging from the top edge,
     /// centered on `midX`. It reaches past the top edge (a cursor pinned there reports y == maxY)
-    /// and, collapsed, a little to the sides, but never below the island's bottom edge.
+    /// and, collapsed, a little to the sides; below the island's bottom edge only with `slopBelow`.
     public static func hoverRect(screenMaxY: CGFloat, midX: CGFloat, size: CGSize, expanded: Bool,
-                                 leadingInset: CGFloat = 0, trailingInset: CGFloat = 0) -> CGRect {
+                                 leadingInset: CGFloat = 0, trailingInset: CGFloat = 0,
+                                 slopBelow: Bool = false) -> CGRect {
         let side = expanded ? 0 : hoverSlop
         let top = screenMaxY + hoverSlop
-        let bottom = screenMaxY - size.height
+        let bottom = screenMaxY - size.height - (slopBelow ? side : 0)
         return CGRect(
             x: midX - size.width / 2 - side + leadingInset,
             y: bottom,

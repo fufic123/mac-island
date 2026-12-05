@@ -49,4 +49,24 @@ func runGeometryChecks() {
 
     // Hover opens the island fast.
     check(IslandGeometry.expandDelay == 0.12, "expand dwell is 0.12 s")
+
+    // Hover options in Settings: by default hover opens after 0.12 s, with no slack below.
+    let hover = HoverSettings.default
+    check(hover.opensOnHover && hover.delay == .standard && !hover.slopBelow, "hover defaults: on, 0.12 s, nothing below")
+    check(hover.expandDelay == 0.12, "hover default dwell is 0.12 s")
+    check(HoverSettings(opensOnHover: false).expandDelay == nil, "hover off: hovering never opens the island")
+    check(HoverSettings(opensOnHover: false, delay: .instant).expandDelay == nil, "hover off: not even with an instant delay")
+    check(HoverDelay.allCases.map(\.seconds) == [0, 0.12, 0.25, 0.5, 1], "hover delays: instant, 0.12, 0.25, 0.5, 1 s")
+    check(HoverSettings(delay: .half).expandDelay == 0.5, "the chosen hover delay is applied")
+    check(HoverDelay.restore(nil) == .standard && HoverDelay.restore("bogus") == .standard,
+          "a missing or unknown saved delay falls back to 0.12 s")
+    check(HoverDelay.restore("second") == .second, "a saved delay is restored")
+    let slack = IslandGeometry.hoverSlop
+    let below = IslandGeometry.hoverRect(screenMaxY: top, midX: 1000, size: size, expanded: false, slopBelow: true)
+    check(below.minY == top - size.height - slack, "slack below on: the hover zone reaches the side slack below")
+    check(below.contains(CGPoint(x: 1000, y: top - size.height - slack / 2)), "slack below on: just below the island opens it")
+    check(!collapsed.contains(CGPoint(x: 1000, y: top - size.height - slack / 2)), "slack below off: just below doesn't")
+    let openBelow = IslandGeometry.hoverRect(screenMaxY: top, midX: 1000, size: CGSize(width: 440, height: 300),
+                                             expanded: true, slopBelow: true)
+    check(openBelow.minY == top - 300, "slack below never applies to the open island")
 }

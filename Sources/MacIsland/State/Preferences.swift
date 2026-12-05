@@ -193,6 +193,24 @@ final class Preferences {
         didSet { defaults.set(autoInstallUpdates, forKey: "autoInstallUpdates") }
     }
 
+    /// Hovering the collapsed island opens it; off, only a click does.
+    var openOnHover: Bool {
+        didSet { defaults.set(openOnHover, forKey: "openOnHover") }
+    }
+
+    var hoverDelay: HoverDelay {
+        didSet { defaults.set(hoverDelay.rawValue, forKey: "hoverDelay") }
+    }
+
+    /// The hover slack below the collapsed island too, not only beside it.
+    var hoverSlopBelow: Bool {
+        didSet { defaults.set(hoverSlopBelow, forKey: "hoverSlopBelow") }
+    }
+
+    var hover: HoverSettings {
+        HoverSettings(opensOnHover: openOnHover, delay: hoverDelay, slopBelow: hoverSlopBelow)
+    }
+
     /// The Settings tab last open, shown again next time.
     var settingsTab: SettingsTab {
         didSet { settingsTab.save(to: defaults) }
@@ -223,5 +241,8 @@ final class Preferences {
         recentRunsCount = min(max(count, Self.recentRunsRange.lowerBound), Self.recentRunsRange.upperBound)
         openAtLogin = LoginItem.isEnabled
         autoInstallUpdates = defaults.object(forKey: "autoInstallUpdates") as? Bool ?? true
+        openOnHover = defaults.object(forKey: "openOnHover") as? Bool ?? HoverSettings.default.opensOnHover
+        hoverDelay = HoverDelay.restore(defaults.string(forKey: "hoverDelay"))
+        hoverSlopBelow = defaults.object(forKey: "hoverSlopBelow") as? Bool ?? HoverSettings.default.slopBelow
     }
 }

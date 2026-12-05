@@ -57,10 +57,8 @@ final class IslandController {
     /// The cursor was last set by the island (it was over it).
     private var ownsCursor = false
 
-    /// Extra slack beside (never below) the collapsed island so it's easy to hit with the cursor.
+    /// Extra slack beside the collapsed island so it's easy to hit with the cursor.
     private let hoverSlop = IslandGeometry.hoverSlop
-    /// Brief dwell before expanding, so passing through the menu bar doesn't open it.
-    private let expandDelay: TimeInterval = IslandGeometry.expandDelay
     private let collapseDelay: TimeInterval = 0.15
 
     init() {
@@ -344,6 +342,19 @@ final class IslandController {
                     log.info("mouseDown in app at \(mouse.debugDescription, privacy: .public) window=\(window) inIsland=\(self.isInIsland(mouse)) ignoresMouse=\(ignores)")
                 }
                 if !isScroll { self.closeRemoveButton(clickedAt: mouse) }
+                // A click on the collapsed island opens it (the only way with hover opening off).
+                // After the click is handled, so a click on the clock opens what the clock does.
+                if !isScroll, !self.model.isExpanded, self.isInIsland(mouse) {
+                    DispatchQueue.main.async { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self, !self.model.isExpanded else { return }
+                            self.expandWork?.cancel()
+                            self.expandWork = nil
+                            self.holdClosedUntilExit = false
+                            self.expandFromCollapsed()
+                        }
+                    }
+                }
                 guard self.model.showsAutoOpenedRun else { return }
                 if isScroll ? vertical : self.isInReportBody(mouse) {
                     log.info("auto-opened report engaged by \(isScroll ? "scroll" : "click", privacy: .public)")
@@ -496,7 +507,8 @@ final class IslandController {
         return IslandGeometry.hoverRect(
             screenMaxY: geometry.screenFrame.maxY, midX: geometry.screenFrame.midX,
             size: size ?? model.currentSize, expanded: model.isExpanded,
-            leadingInset: insets.leading, trailingInset: insets.trailing)
+            leadingInset: insets.leading, trailingInset: insets.trailing,
+            slopBelow: Preferences.shared.hover.slopBelow)
     }
 
     /// The window is sized for the largest island; outside the island it's shown at, clicks
@@ -551,7 +563,9 @@ final class IslandController {
         if inside {
             collapseWork?.cancel()
             collapseWork = nil
-            guard !model.isExpanded, expandWork == nil else { return }
+            // With hover opening off (Settings), only a click opens the island.
+            guard !model.isExpanded, expandWork == nil,
+                  let expandDelay = Preferences.shared.hover.expandDelay else { return }
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -559,17 +573,7 @@ final class IslandController {
                     // Still there after the dwell, and not already opened by a click on a dot?
                     let mouse = NSEvent.mouseLocation
                     guard !self.model.isExpanded, let rect = self.hoverRect(), rect.contains(mouse) else { return }
-                    self.peekWork?.cancel()
-                    // Hovering a "Done" peek opens that session's last message and reply. Otherwise,
-                    // while a finished run's response is unread (the clock blinks), the island
-                    // opens on that response, as a click on the clock would.
-                    if self.model.peek?.sessionId == nil, self.model.opensJobResponse {
-                        self.model.openOldestUnreadJob()
-                        return
-                    }
-                    self.model.selectedSessionId = self.model.peek?.sessionId
-                    self.model.peek = nil
-                    self.model.isExpanded = true
+                    self.expandFromCollapsed()
                 }
             }
             expandWork = work
@@ -596,6 +600,21 @@ final class IslandController {
             collapseWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + collapseDelay, execute: work)
         }
+    }
+
+    /// Opens the collapsed island, by hover or by a click on it.
+    private func expandFromCollapsed() {
+        peekWork?.cancel()
+        // Hovering a "Done" peek opens that session's last message and reply. Otherwise,
+        // while a finished run's response is unread (the clock blinks), the island
+        // opens on that response, as a click on the clock would.
+        if model.peek?.sessionId == nil, model.opensJobResponse {
+            model.openOldestUnreadJob()
+            return
+        }
+        model.selectedSessionId = model.peek?.sessionId
+        model.peek = nil
+        model.isExpanded = true
     }
 
     /// Finds the row under the cursor (island view coordinates, top-left origin).
