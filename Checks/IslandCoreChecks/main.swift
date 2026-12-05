@@ -80,7 +80,19 @@ func run() {
         try! #"{"description":"Busy"}"#.write(to: subagents.appendingPathComponent("agent-b6.meta.json"), atomically: true, encoding: .utf8)
         try! #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]}}"#
             .write(to: subagents.appendingPathComponent("agent-b6.jsonl"), atomically: true, encoding: .utf8)
+        // A background subagent ends a turn while it waits on its own background task; Claude Code
+        // marks it finished in metadata that says how it was launched, so that end_turn isn't one.
+        let endTurn = #"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"I'll wait."}]}}"#
+        try! #"{"description":"Waits on a task","requestShape":"background"}"#
+            .write(to: subagents.appendingPathComponent("agent-b7.meta.json"), atomically: true, encoding: .utf8)
+        try! endTurn.write(to: subagents.appendingPathComponent("agent-b7.jsonl"), atomically: true, encoding: .utf8)
+        // Older metadata says neither, and there an end_turn is the subagent's last word.
+        try! #"{"description":"Old style"}"#.write(to: subagents.appendingPathComponent("agent-b8.meta.json"), atomically: true, encoding: .utf8)
+        try! endTurn.write(to: subagents.appendingPathComponent("agent-b8.jsonl"), atomically: true, encoding: .utf8)
         let infos = Dictionary(uniqueKeysWithValues: Transcript.subagents(sessionTranscript: dir.appendingPathComponent("s1.jsonl").path).map { ($0.id, $0) })
+        check(infos["b7"]?.finished == false && infos["b7"]?.interrupted == false,
+              "a background subagent whose turn ended on a wait is still running")
+        check(infos["b8"]?.finished == true, "an older subagent's end_turn still finishes it")
         check(infos["b3"]?.finished == true, "a subagent that handed back is finished")
         check(infos["b4"]?.finished == true, "a subagent marked finished in its metadata is finished")
         check(infos["b5"]?.interrupted == true && infos["b5"]?.finished == false, "an interrupted subagent is stopped")
@@ -90,7 +102,26 @@ func run() {
                               "transcript_path": dir.appendingPathComponent("s1.jsonl").path]))
         fresh.discoverSubagents()
         let running = fresh.sessions["s1"]?.subagents.filter { $0.state == .running }.compactMap(\.task) ?? []
-        check(Set(running) == ["Busy", "Watch CI"], "only working subagents is listed as running (got \(running))")
+        check(Set(running) == ["Busy", "Watch CI", "Waits on a task"], "only working subagents is listed as running (got \(running))")
+    }
+    do {
+        // A subagent taken for finished (SubagentStop on a turn that ended on a wait) that calls a
+        // tool again keeps its session running; its handback doesn't count as more work.
+        let store = SessionStore()
+        store.apply(envelope(["hook_event_name": "UserPromptSubmit"]))
+        store.apply(envelope(["hook_event_name": "PreToolUse", "tool_name": "Agent",
+                              "tool_input": ["description": "Long job", "subagent_type": "general-purpose"]]))
+        store.apply(envelope(["hook_event_name": "SubagentStart", "agent_id": "w1", "agent_type": "general-purpose"]))
+        store.apply(envelope(["hook_event_name": "Stop"]))
+        store.apply(envelope(["hook_event_name": "SubagentStop", "agent_id": "w1", "agent_type": "general-purpose"]))
+        check(store.sessions["s1"]?.isBusy == false, "a stopped subagent leaves its session idle")
+        store.apply(envelope(["hook_event_name": "PreToolUse", "agent_id": "w1", "tool_name": "Bash",
+                              "tool_input": ["command": "gh pr checks"]]))
+        check(store.sessions["s1"]?.isBusy == true && store.sessions["s1"]?.subagents.first?.state == .running,
+              "a subagent that calls a tool after its stop is running again")
+        store.apply(envelope(["hook_event_name": "SubagentStop", "agent_id": "w1", "agent_type": "general-purpose"]))
+        store.apply(envelope(["hook_event_name": "PreToolUse", "agent_id": "w1", "tool_name": "SubagentHandback"]))
+        check(store.sessions["s1"]?.isBusy == false, "a late handback call doesn't restart a finished subagent")
     }
     do {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("sessions-\(UUID().uuidString).json")

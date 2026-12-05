@@ -79,7 +79,13 @@ public enum Transcript {
         let started = (try? FileManager.default.attributesOfItem(atPath: metaPath))?[.creationDate] as? Date ?? modified
         // Claude Code marks a subagent that handed its result back with "finished" in its metadata.
         let metaFinished = obj["finished"] as? Bool == true
-        let ending = logStamp == nil ? .open : ending(log)
+        // Its metadata says how it was launched (background or not) only where Claude Code also
+        // marks it finished there. Such a subagent ends a turn whenever it waits on a background
+        // task or a monitor of its own and carries on when that reports back, so an end_turn
+        // doesn't finish it; the metadata or its handback does.
+        let tellsFinish = obj["requestShape"] != nil
+        var ending = logStamp == nil ? .open : ending(log)
+        if ending == .endedTurn { ending = tellsFinish ? .open : .finished }
         var info = SubagentInfo(id: id, description: description, type: obj["agentType"] as? String, started: started,
                                 modified: modified, finished: metaFinished || ending == .finished)
         info.interrupted = !info.finished && ending == .interrupted
@@ -88,10 +94,10 @@ public enum Transcript {
         return info
     }
 
-    enum Ending: Equatable { case open, finished, interrupted }
+    enum Ending: Equatable { case open, endedTurn, finished, interrupted }
 
-    /// How a subagent's transcript ends: finished (its last message ended the turn, or it handed
-    /// its result back with SubagentHandback), interrupted by the user, or still open.
+    /// How a subagent's transcript ends: its last message ended the turn, it handed its result
+    /// back with SubagentHandback (finished), interrupted by the user, or still open.
     static func ending(_ path: String) -> Ending {
         guard let handle = FileHandle(forReadingAtPath: path) else { return .open }
         defer { try? handle.close() }
@@ -120,7 +126,7 @@ public enum Transcript {
             let message = obj["message"] as? [String: Any]
             let parts = message?["content"] as? [[String: Any]] ?? []
             if type == "assistant" {
-                if message?["stop_reason"] as? String == "end_turn" { return .finished }
+                if message?["stop_reason"] as? String == "end_turn" { return .endedTurn }
                 let handback = parts.contains {
                     $0["type"] as? String == "tool_use" && $0["name"] as? String == "SubagentHandback"
                         && ($0["id"] as? String).map(handbackIds.contains) ?? false

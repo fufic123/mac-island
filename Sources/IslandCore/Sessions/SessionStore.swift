@@ -184,6 +184,13 @@ public final class SessionStore {
             }
             if p.hookEventName == "PreToolUse" {
                 s.subagents[i].activity = ToolDescriber.describe(tool: p.toolName, input: p.toolInput)
+                // Taken for finished (its turn ended while it waited on a background task of its
+                // own), yet it calls a tool: it's still at work. Its handback is how it finishes.
+                if s.subagents[i].state != .running, p.toolName != "SubagentHandback" {
+                    s.subagents[i].state = .running
+                    s.subagents[i].finishedAt = nil
+                    s.subagents[i].summary = nil
+                }
             }
             if p.hookEventName == "PostToolUse", s.permissionAgentId == agentId { clearPermission(&s) }
             if s.status == .needsPermission, s.pendingPermission == nil { s.status = .working }
@@ -1117,7 +1124,8 @@ public final class SessionStore {
                 let writtenSince = { (at: Date?) in at.map { info.modified > $0.addingTimeInterval(SessionLiveness.clockSlack) } ?? false }
                 if let i = updated.subagents.firstIndex(where: { $0.id == info.id }) {
                     if updated.subagents[i].parentId == nil, let parent = info.parentId { updated.subagents[i].parentId = parent }
-                    if updated.subagents[i].state == .stopped, alive, writtenSince(updated.subagents[i].finishedAt) {
+                    // Also one taken for finished when its turn ended on a wait, writing again since.
+                    if updated.subagents[i].state != .running, alive, writtenSince(updated.subagents[i].finishedAt) {
                         updated.subagents[i].state = .running
                         updated.subagents[i].finishedAt = nil
                         continue
