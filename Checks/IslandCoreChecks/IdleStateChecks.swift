@@ -151,6 +151,53 @@ private final class Scenario {
 
     func agentState(_ agent: String) -> Subagent.State? { s?.subagents.first { $0.id == agent }?.state }
 
+    // MARK: Background work of the main conversation
+
+    /// The main conversation launches a dynamic workflow (the Workflow tool's result).
+    func launchWorkflow(_ run: String, task: String, name: String) {
+        tool("Workflow", ["script": "export const meta = { name: '\(name)' }"])
+        write(Line.make("user", at: now, ["content": [["type": "tool_result", "tool_use_id": "w", "content": "Workflow launched in background. Task ID: \(task)"]]],
+                        ["toolUseResult": ["status": "async_launched", "taskId": task, "taskType": "local_workflow",
+                                           "workflowName": name, "runId": run]]))
+        toolDone()
+    }
+
+    /// The main conversation starts a background shell (Bash with run_in_background).
+    func launchShell(_ task: String) {
+        tool("Bash", ["command": "npm run dev", "run_in_background": true])
+        write(Line.make("user", at: now, ["content": [["type": "tool_result", "tool_use_id": "b", "content": "Command running in background with ID: \(task)"]]],
+                        ["toolUseResult": ["stdout": "", "stderr": "", "backgroundTaskId": task]]))
+        toolDone()
+    }
+
+    /// Lines the workflow's journal has so far.
+    private var journal: [String: [String]] = [:]
+
+    func journal(_ run: String, _ entry: [String: Any]) {
+        journal[run, default: []].append(String(decoding: try! JSONSerialization.data(withJSONObject: entry), as: UTF8.self))
+        let dir = agents.appendingPathComponent("workflows/\(run)")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("journal.jsonl")
+        try! (journal[run]!.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// Claude Code's notice that a background task is over, queued and handed to Claude.
+    func taskOver(_ task: String, status: String = "completed") {
+        let text = "<task-notification>\n<task-id>\(task)</task-id>\n<status>\(status)</status>\n<summary>Task finished</summary>\n</task-notification>"
+        write(Line.make("queue-operation", at: now, [:], ["operation": "enqueue", "content": text]))
+        write(Line.make("user", at: now, ["role": "user", "content": text]))
+    }
+
+    /// The line Claude Code writes after each turn, counting the work it left running.
+    func turnEnd(workflows: Int = 0, agents: Int = 0) {
+        var extra: [String: Any] = ["subtype": "turn_duration", "durationMs": 1000, "isSidechain": false]
+        if workflows > 0 { extra["pendingWorkflowCount"] = workflows }
+        if agents > 0 { extra["pendingBackgroundAgentCount"] = agents }
+        write(Line.make("system", at: now, [:], extra))
+    }
+
+    var workflow: WorkflowRun? { s?.background?.workflows.first }
+
     // MARK: Transcript and process
 
     func write(_ line: String) {
@@ -755,6 +802,162 @@ func runIdleStateChecks() {
     }
 
     // MARK: Claude Desktop
+    // MARK: Work left running past the turn: workflows, background shells (8cd1c2d7)
+    do {
+        // The main conversation starts a dynamic workflow and ends its turn ("Waiting for 1
+        // dynamic workflow to finish"). The workflow's agents send tool events but no
+        // SubagentStart; they're shown in the workflow's row, never as subagents.
+        let sc = Scenario("workflow", at: t0)
+        sc.record("busy")
+        sc.prompt("Run the frontend workflow")
+        sc.launchWorkflow("wf_1", task: "wtask1", name: "frontend-3b")
+        sc.journal("wf_1", ["type": "launched"])
+        sc.journal("wf_1", ["type": "started", "agentId": "w1", "label": "fe:chat", "phase": "Areas"])
+        sc.journal("wf_1", ["type": "started", "agentId": "w2", "label": "fe:shell", "phase": "Areas"])
+        sc.advance(5)
+        sc.stop("Waiting for 1 dynamic workflow to finish.")
+        sc.turnEnd(workflows: 1)
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .running && sc.store.isAnyWorking, "[idle] a workflow running after the main end_turn keeps the session running")
+        check(sc.workflow?.name == "frontend-3b" && sc.workflow?.detail == "Areas · 0/2" && sc.workflow?.isRunning == true,
+              "[idle] the workflow shows its name, phase and progress")
+        sc.hook("PreToolUse", ["agent_id": "w1", "agent_type": "workflow-subagent", "tool_name": "Bash", "tool_input": ["command": "npm test"]])
+        sc.hook("SubagentStop", ["agent_id": "w2", "agent_type": "workflow-subagent", "last_assistant_message": "Done."])
+        check(sc.s?.subagents.isEmpty == true && sc.shown == .running && sc.s?.suggestion == nil,
+              "[idle] the workflow's agents aren't listed as subagents, and their stops don't end the session")
+        sc.store.markSeen(sessionId: sc.id, now: sc.now)
+        sc.idlePrompt()
+        check(sc.holds(for: 20 * 60) { sc.shown == .running }, "[idle] seen, at the idle prompt, 20 min into the workflow: still running")
+        sc.journal("wf_1", ["type": "result", "agentId": "w2", "result": "ok"])
+        sc.advance(6)
+        sc.tick()
+        check(sc.workflow?.detail == "Areas · 1/2" && sc.workflow?.progress == 0.5 && sc.shown == .running, "[idle] an agent's result moves the progress")
+        sc.journal("wf_1", ["type": "result", "agentId": "w1", "result": "ok"])
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .running && sc.workflow?.isRunning == true, "[idle] all agents back, the script still runs until Claude Code says it's over")
+        // The workflow ends: Claude Code notifies the main conversation, which takes a turn.
+        sc.advance(10)
+        sc.taskOver("wtask1")
+        sc.tool("Read")
+        sc.toolDone()
+        sc.advance(5)
+        sc.stop("The workflow finished: 2 areas done.")
+        sc.turnEnd()
+        sc.record("idle")
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .finished && !sc.store.isAnyWorking && sc.workflow?.isRunning == false,
+              "[idle] all finished: the session is an unread finish and the workflow shows done")
+        sc.advance(WorkflowRun.doneShownFor + 1)
+        sc.tick()
+        check(sc.s?.workflowsShown(at: sc.now).isEmpty == true && sc.shown == .finished, "[idle] a minute later the done workflow drops out")
+        sc.prompt("Next")
+        check(sc.s?.background == nil, "[idle] a new prompt clears finished workflows")
+    }
+    do {
+        // Only the turn-end count says the workflow is over (its notice missed): done all the same.
+        let sc = Scenario("workflow-count", at: t0)
+        sc.record("busy")
+        sc.prompt()
+        sc.launchWorkflow("wf_2", task: "wtask2", name: "audit")
+        sc.stop("Waiting for 1 dynamic workflow to finish.")
+        sc.turnEnd(workflows: 1)
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .running, "[idle] a workflow with no agents started yet keeps the session running")
+        sc.advance(60)
+        sc.prompt("Status?")
+        sc.stop("All done.")
+        sc.turnEnd()
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .finished && sc.workflow?.isRunning != true, "[idle] a turn end with no workflow pending ends it")
+    }
+    do {
+        // The main conversation's own background shell ("2 background tasks" in the footer).
+        let sc = Scenario("main-shell", at: t0)
+        sc.record("busy")
+        sc.prompt("Start the dev server and wait for the build")
+        sc.launchShell("bsh1")
+        sc.advance(5)
+        sc.stop("The build runs in the background; I'll report when it's done.")
+        sc.turnEnd()
+        sc.record("shell")
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .running && sc.s?.background?.tasks == 1, "[idle] a main-thread background shell keeps the session running")
+        sc.store.markSeen(sessionId: sc.id, now: sc.now)
+        check(sc.holds(for: 30 * 60) { sc.shown == .running }, "[idle] 30 min into the shell: still running")
+        sc.taskOver("bsh1")
+        sc.record("busy")
+        sc.advance(3)
+        sc.stop("The build passed.")
+        sc.turnEnd()
+        sc.record("idle")
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .finished && !sc.store.isAnyWorking && sc.s?.background == nil, "[idle] its notice ends it: Finished")
+
+        // Monitors notify the same way.
+        let mon = Scenario("main-monitor", at: t0)
+        mon.record("busy")
+        mon.prompt()
+        mon.tool("Monitor")
+        mon.write(Line.make("user", at: mon.now, ["content": [["type": "tool_result", "tool_use_id": "m", "content": "Monitor started (task bmon1, expires in 12m)."]]]))
+        mon.stop("Watching.")
+        mon.turnEnd()
+        mon.advance(6)
+        mon.tick()
+        check(mon.shown == .running, "[idle] a monitor of the main conversation keeps the session running")
+        mon.taskOver("bmon1", status: "stopped")
+        mon.stop("Monitor ended.")
+        mon.record("idle")
+        mon.advance(6)
+        mon.tick()
+        check(mon.shown == .finished, "[idle] and its end makes it Finished")
+    }
+    do {
+        // A shell launched before the process was restarted never reports back; Claude Code's
+        // record says the process is idle, so it's over.
+        let sc = Scenario("stale-shell", at: t0)
+        sc.record("busy")
+        sc.prompt()
+        sc.launchShell("bold")
+        sc.stop()
+        sc.turnEnd()
+        sc.record("idle")
+        sc.advance(6)
+        sc.tick()
+        check(sc.shown == .finished && !sc.store.isAnyWorking, "[idle] a shell the idle process record doesn't vouch for doesn't keep it running")
+    }
+    do {
+        // A background subagent ends its turn waiting on its own background shell ("waiting on
+        // 1 shell"): still at work until it hands back.
+        let sc = Scenario("agent-shell", at: t0)
+        sc.record("busy")
+        sc.prompt("Migrate the agent module")
+        sc.launch("m", "DDD migrate: agent module")
+        sc.tool("Bash", agent: "m", ["command": "go test ./...", "run_in_background": true])
+        sc.agentWrite("m", Line.make("user", at: sc.now, ["content": [["type": "tool_result", "tool_use_id": "x", "content": "Command running in background with ID: bsub"]]]))
+        sc.advance(5)
+        sc.stop("Started the migration agent.")
+        sc.turnEnd(agents: 1)
+        sc.agentWrite("m", Line.endTurn("Waiting on the test run.", at: sc.now))
+        sc.hook("SubagentStop", ["agent_id": "m", "agent_type": "general-purpose", "last_assistant_message": "Waiting on the test run."])
+        sc.store.markSeen(sessionId: sc.id, now: sc.now)
+        sc.advance(6)
+        sc.tick()
+        check(sc.agentState("m") == .running && sc.shown == .running, "[idle] a subagent waiting on its own shell keeps the session running")
+        check(sc.holds(for: 15 * 60) { sc.shown == .running }, "[idle] 15 min on its shell: still running")
+        sc.agentWrite("m", Line.taskNotification(at: sc.now))
+        sc.agentWrite("m", Line.toolUse("SubagentHandback", id: "hb", at: sc.now))
+        sc.agentWrite("m", Line.toolResult(id: "hb", at: sc.now))
+        sc.advance(6)
+        sc.tick()
+        check(sc.agentState("m") == .done && !sc.store.isAnyWorking, "[idle] its handback ends it")
+    }
     do {
         // A Desktop Code session goes through the same hooks.
         let sc = Scenario("desktop", at: t0)
