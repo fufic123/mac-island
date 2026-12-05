@@ -150,6 +150,13 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// Claude Code's internal forks (prompt suggestion and the like): started without a Task call,
     /// so not shown as subagents.
     public var hiddenAgents: Set<String> = []
+    /// Background shells, monitors and workflows the main conversation left running past its turn.
+    /// Optional so sessions saved by an older version still load.
+    public var background: BackgroundWork?
+    /// Workflow runs to show under the row: running, or finished a moment ago.
+    public func workflowsShown(at now: Date) -> [WorkflowRun] {
+        (background?.workflows ?? []).filter { $0.isShown(at: now) }
+    }
     /// Claude Code's suggested next prompt (its prompt_suggestion fork), offered as a one-click reply.
     public var suggestion: String?
 
@@ -202,8 +209,11 @@ public struct AgentSession: Identifiable, Sendable, Codable {
     /// session's own turn has ended (an orchestrating session waits on them between turns).
     public var hasRunningSubagents: Bool { subagents.contains { $0.state == .running } }
 
-    /// Claude is working in the session: its own turn, or subagents it launched.
-    public var isBusy: Bool { status == .working || hasRunningSubagents }
+    /// Work outlives the session's turn: subagents, workflows, background shells or monitors.
+    public var hasBackgroundWork: Bool { hasRunningSubagents || background?.isRunning == true }
+
+    /// Claude is working in the session: its own turn, or work it left running.
+    public var isBusy: Bool { status == .working || hasBackgroundWork }
 
     /// The group the session is listed under: a finished turn stays under "Finished" until it's
     /// seen, even once Claude's idle prompt has turned it idle; a session whose subagents still

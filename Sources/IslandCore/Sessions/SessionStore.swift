@@ -235,6 +235,10 @@ public final class SessionStore {
             clearPermission(&s)
             s.subagents.removeAll { $0.state != .running }
             s.pendingAgentTasks = []
+            if s.background != nil {
+                s.background?.workflows.removeAll { !$0.isRunning }
+                if s.background?.isRunning != true { s.background = nil }
+            }
         case "PreToolUse" where p.toolName == "AskUserQuestion":
             s.status = .question
             s.question = p.toolInput?.questions?.first?.question
@@ -358,6 +362,9 @@ public final class SessionStore {
         return true
     }
 
+    /// The agent type Claude Code gives the agents a workflow script starts.
+    nonisolated static let workflowAgentType = "workflow-subagent"
+
     /// Index of the subagent, creating it (matched to the oldest launched Task) if it's new.
     /// Nil for Claude Code's internal forks, which start without a Task call.
     private func subagentIndex(_ s: inout AgentSession, id: String, type: String?, now: Date) -> Int? {
@@ -366,6 +373,12 @@ public final class SessionStore {
             return i
         }
         if s.hiddenAgents.contains(id) { return nil }
+        // An agent a workflow script started: shown in its workflow's row (see BackgroundWork),
+        // never as a subagent, and never matched to a Task call of the main conversation.
+        if type == Self.workflowAgentType {
+            s.hiddenAgents.insert(id)
+            return nil
+        }
         // Launched by another subagent: its Task call was that subagent's, never in the pending
         // list, so a top-level launch mustn't be matched to it.
         if let meta = Transcript.subagentMeta(sessionTranscript: s.transcriptPath, agentId: id), let parent = meta.parentId {
@@ -1049,6 +1062,7 @@ public final class SessionStore {
         subagentsCheckedAt = now
         let input = subagentScanInput()
         applySubagents(titles: desktopTitles.lookup(input.desktop), found: subagentScanner(input.transcripts), now: now)
+        applyBackground(backgroundScanner(input.transcripts), idle: Self.idleByRecord(input.pids, processRecord: processRecord), now: now)
     }
 
     /// The same, with every file read (subagent metadata and transcripts, Claude Desktop's
@@ -1060,14 +1074,17 @@ public final class SessionStore {
         subagentsCheckedAt = now
         subagentScanRunning = true
         let input = subagentScanInput()
-        let titles = desktopTitles, scanner = subagentScanner
+        let titles = desktopTitles, scanner = subagentScanner, background = backgroundScanner, record = processRecord
         Task.detached(priority: .utility) {
             let names = titles.lookup(input.desktop)
             let found = scanner(input.transcripts)
+            let work = background(input.transcripts)
+            let idle = Self.idleByRecord(input.pids, processRecord: record)
             await MainActor.run {
                 self.gate.run {
                     self.subagentScanRunning = false
                     self.applySubagents(titles: names, found: found, now: .now)
+                    self.applyBackground(work, idle: idle, now: .now)
                     if self.subagentAgain {
                         self.subagentAgain = false
                         self.discoverSubagentsInBackground()
@@ -1093,9 +1110,57 @@ public final class SessionStore {
     @ObservationIgnored private var subagentScanRunning = false
     @ObservationIgnored private var subagentAgain = false
 
-    private func subagentScanInput() -> (desktop: [String], transcripts: [String: String]) {
+    private func subagentScanInput() -> (desktop: [String], transcripts: [String: String], pids: [String: Int32]) {
         (sessions.values.filter { $0.termProgram == "claude-desktop" }.map(\.id),
-         sessions.compactMapValues(\.transcriptPath))
+         sessions.compactMapValues(\.transcriptPath),
+         sessions.compactMapValues(\.pid))
+    }
+
+    /// Reads each session's background work (shells, monitors, workflows) from its main
+    /// transcript and its workflows' journals. Swappable for checks.
+    @ObservationIgnored public var backgroundScanner: @Sendable ([String: String]) -> [String: BackgroundWork]
+        = SessionStore.cachedBackgroundScanner(BackgroundWorkReader())
+
+    public nonisolated static func cachedBackgroundScanner(_ reader: BackgroundWorkReader)
+        -> @Sendable ([String: String]) -> [String: BackgroundWork] {
+        { paths in
+            reader.keep(sessionTranscripts: Set(paths.values))
+            return paths.mapValues { reader.work(sessionTranscript: $0) }
+        }
+    }
+
+    /// Sessions whose process Claude Code records as idle: no turn, no background agent or
+    /// workflow ("busy" covers those) and no background shell ("shell"). Whatever the transcript
+    /// still counts as running there is over (e.g. killed when the process was restarted).
+    nonisolated static func idleByRecord(_ pids: [String: Int32], processRecord: (Int32) -> ClaudeProcessRecord?) -> Set<String> {
+        Set(pids.compactMap { id, pid in
+            processRecord(pid).flatMap { $0.sessionId == id && $0.status == "idle" ? id : nil }
+        })
+    }
+
+    private func applyBackground(_ found: [String: BackgroundWork], idle: Set<String>, now: Date) {
+        for (id, scanned) in found {
+            guard var s = sessions[id] else { continue }
+            let old = s.background
+            var work = scanned
+            if idle.contains(id) {
+                work.tasks = 0
+                for i in work.workflows.indices where work.workflows[i].finishedAt == nil {
+                    // Seen running before: over now. Never seen running: over before it was seen.
+                    work.workflows[i].finishedAt = old?.workflows.first { $0.id == work.workflows[i].id }?.finishedAt
+                        ?? (old?.workflows.contains { $0.id == work.workflows[i].id } == true ? now : work.workflows[i].startedAt)
+                }
+            }
+            // Runs finished a while ago are history.
+            work.workflows = work.workflows.filter { $0.isShown(at: now) }
+            let new: BackgroundWork? = work.workflows.isEmpty && work.tasks == 0 ? nil : work
+            guard new != old else { continue }
+            if let new, new.isRunning != (old?.isRunning ?? false) {
+                log.info("\(s.projectName, privacy: .private) background work \(new.isRunning ? "running" : "over", privacy: .public): tasks=\(new.tasks) workflows=\(new.workflows.filter(\.isRunning).count)")
+            }
+            s.background = new
+            sessions[id] = s
+        }
     }
 
     private func applySubagents(titles: [String: DesktopTitles.Entry], found scanned: [String: [Transcript.SubagentInfo]], now: Date) {

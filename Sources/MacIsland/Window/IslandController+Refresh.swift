@@ -115,7 +115,8 @@ extension IslandController {
         if sources.contains(.projects) {
             store.refreshCosts(changed: changed)
         }
-        if sources.contains(.projects) || sources.contains(.desktop) {
+        // Also on a process record change: one turning idle ends what was left running.
+        if sources.contains(.projects) || sources.contains(.desktop) || sources.contains(.sessions) {
             store.discoverSubagentsInBackground()
         }
         if prefs.discoverSessions, sources.contains(.projects) || sources.contains(.sessions) {

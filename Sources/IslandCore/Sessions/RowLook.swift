@@ -54,7 +54,7 @@ extension RowLook {
         } else {
             // An unread finish keeps the amethyst glyph after Claude's idle prompt. Subagents
             // still at work after the turn: working, like the group it's under.
-            let status: SessionStatus = session.hasRunningSubagents && !session.status.needsAttention ? .working
+            let status: SessionStatus = session.hasBackgroundWork && !session.status.needsAttention ? .working
                 : session.isUnseen ? .done : session.status
             mark = switch status {
             case .needsPermission: .permission
