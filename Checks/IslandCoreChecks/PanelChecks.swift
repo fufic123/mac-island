@@ -96,6 +96,21 @@ func runPanelChecks() {
               "the open panel keeps its own size while it fades out on close, so its footer never jumps under the notch")
     }
 
+    // MARK: Closing: the panel's coloured edge shrinks with the black body
+    // Sized to the collapsed island (wider than the notch) instead of the body, the edge stayed
+    // outside the body shrinking into the notch while it faded, and outlived the island on close.
+    do {
+        let island = source("Sources/MacIsland/UI/Island/IslandView.swift")
+        let edge = island.components(separatedBy: "if Theme.isGlass {\n                    // Always there").dropFirst().first?
+            .components(separatedBy: ".opacity(model.mode == .panel ? 1 : 0)").first ?? ""
+        check(edge.contains("GlassRim(gem: model.stateGem, radius: bodyRadius")
+              && edge.contains("LitBorder(gem: model.stateGem, radius: bodyRadius)")
+              && edge.contains(".frame(width: bodySize.width, height: bodySize.height)"),
+              "the open panel's edge traces the black body, so it shrinks into the notch with it on close")
+        check(island.contains(".frame(width: bodyWidth, height: bodyHeight)") && island.contains("let bodyWidth = bodySize.width"),
+              "the black body and the panel's edge share one size")
+    }
+
     // MARK: Jobs page order: action required, today (unread first), running, earlier, upcoming
     do {
         let jobs = JobsStore(jobsRoot: nowhere, desktopBase: nowhere, cronConfig: nowhere, transcriptsRoot: nowhere, chatsRoot: nowhere)

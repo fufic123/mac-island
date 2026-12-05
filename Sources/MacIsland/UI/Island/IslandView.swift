@@ -18,12 +18,11 @@ struct IslandView: View {
             // rasterize it on the GPU (padded so the blur isn't clipped).
             // In compact the black is only the notch, so the circles beside it float over the menu bar;
             // it grows into the island when it opens.
-            let fillsNotch = model.mode == .compact
-            let bodyRadius = fillsNotch ? IslandModel.notchCornerRadius : radius
+            let bodyRadius = self.bodyRadius
             let bodyShape = UnevenRoundedRectangle(bottomLeadingRadius: bodyRadius, bottomTrailingRadius: bodyRadius,
                                                    style: .continuous)
-            let bodyWidth = fillsNotch ? model.notchWidth : size.width
-            let bodyHeight = fillsNotch ? model.notchHeight : size.height
+            let bodyWidth = bodySize.width
+            let bodyHeight = bodySize.height
             // The glass stays through every mode so it grows out of the notch instead of popping in;
             // collapsed it shows only black.
             let glassBody = Theme.isGlass
@@ -81,6 +80,16 @@ struct IslandView: View {
         .foregroundStyle(Crystal.text)
         // Rebuild everything when the design changes, so every token is read afresh.
         .id(model.prefs.design)
+    }
+
+    /// The black body: the island's own size, except collapsed, where it is only the notch (the
+    /// circles beside it float over the menu bar).
+    private var bodySize: CGSize {
+        model.mode == .compact ? CGSize(width: model.notchWidth, height: model.notchHeight) : model.currentSize
+    }
+
+    private var bodyRadius: CGFloat {
+        model.mode == .compact ? IslandModel.notchCornerRadius : model.currentRadius
     }
 
     /// Carries its own animation, since the content's layout transaction is not animated.
@@ -147,15 +156,20 @@ struct IslandView: View {
                     .opacity(model.mode == .panel ? 0 : 1)
                     .transition(.opacity)
             }
-            if Theme.isGlass {
-                // Always there, like Crystal's border: removed on close, it lingered at the panel's
-                // size while it faded out.
-                GlassRim(gem: model.stateGem, radius: radius, animates: model.mode == .panel)
-                    .opacity(model.mode == .panel ? 1 : 0)
-            } else {
-                LitBorder(gem: model.stateGem, radius: radius)
-                    .opacity(model.mode == .panel ? 1 : 0)
+            // The panel's edge traces the black body, so on close it shrinks into the notch with it.
+            // Sized to the collapsed island instead (wider than the notch, with the circles beside
+            // it), the coloured line stayed outside the shrinking body while it faded, and lingered.
+            Group {
+                if Theme.isGlass {
+                    // Always there, like Crystal's border: removed on close, it lingered at the panel's
+                    // size while it faded out.
+                    GlassRim(gem: model.stateGem, radius: bodyRadius, animates: model.mode == .panel)
+                } else {
+                    LitBorder(gem: model.stateGem, radius: bodyRadius)
+                }
             }
+                .frame(width: bodySize.width, height: bodySize.height)
+                .opacity(model.mode == .panel ? 1 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
