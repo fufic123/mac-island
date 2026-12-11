@@ -90,6 +90,8 @@ public final class TranscriptCost: @unchecked Sendable {
         let key: String
         let timestamp: String?
         let cost: Double
+        /// Input + output + cache read + cache write tokens.
+        var tokens: Int = 0
     }
 
     /// Priced API responses in whole JSONL lines. One response is split into several lines (one
@@ -108,8 +110,10 @@ public final class TranscriptCost: @unchecked Sendable {
             else { continue }
             let key = (message["id"] as? String ?? "") + "|" + (obj["requestId"] as? String ?? "")
             guard key != "|" else { continue }
+            let tokens = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+                .reduce(0) { $0 + ((usage[$1] as? NSNumber)?.intValue ?? 0) }
             result.append(Entry(key: key, timestamp: obj["timestamp"] as? String,
-                                cost: price(model: model, usage: usage)))
+                                cost: price(model: model, usage: usage), tokens: tokens))
         }
         return result
     }

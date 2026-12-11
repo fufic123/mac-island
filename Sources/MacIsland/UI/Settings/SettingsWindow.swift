@@ -104,6 +104,7 @@ struct SettingsView: View {
         case .island: island
         case .sessions: sessions
         case .jobs: jobs
+        case .usage: UsageSection()
         case .about: about
         }
     }

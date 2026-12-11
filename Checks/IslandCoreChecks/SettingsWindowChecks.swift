@@ -50,9 +50,9 @@ func runSettingsWindowChecks() {
           "the Settings window is resizable and doesn't grow to the whole form")
 
     // MARK: Settings tabs
-    check(SettingsTab.allCases == [.general, .island, .sessions, .jobs, .about],
-          "Settings tabs are General, Island, Sessions, Jobs, About, in that order")
-    check(SettingsTab.allCases.map(\.title) == ["General", "Island", "Sessions", "Jobs", "About"],
+    check(SettingsTab.allCases == [.general, .island, .sessions, .jobs, .usage, .about],
+          "Settings tabs are General, Island, Sessions, Jobs, Usage, About, in that order")
+    check(SettingsTab.allCases.map(\.title) == ["General", "Island", "Sessions", "Jobs", "Usage", "About"],
           "each tab is titled for the bar")
     check(Set(SettingsTab.allCases.map(\.symbol)).count == SettingsTab.allCases.count
           && SettingsTab.allCases.allSatisfy { !$0.symbol.isEmpty },

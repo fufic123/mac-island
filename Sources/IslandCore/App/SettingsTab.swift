@@ -2,7 +2,7 @@ import Foundation
 
 /// The Settings window's sections, shown as a tab bar at its top like macOS's own Settings.
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case general, island, sessions, jobs, about
+    case general, island, sessions, jobs, usage, about
 
     public var id: String { rawValue }
 
@@ -12,6 +12,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .island: "Island"
         case .sessions: "Sessions"
         case .jobs: "Jobs"
+        case .usage: "Usage"
         case .about: "About"
         }
     }
@@ -23,6 +24,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .island: "capsule"
         case .sessions: "terminal"
         case .jobs: "clock"
+        case .usage: "chart.bar"
         case .about: "info.circle"
         }
     }
