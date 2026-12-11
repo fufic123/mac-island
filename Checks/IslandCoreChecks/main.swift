@@ -739,7 +739,7 @@ func runJobChecks() {
     badgeStore.markSeen("run:local_r1", now: now.addingTimeInterval(10))
     check(badgeStore.badge(at: now).unread == 0, "opening the run reads it")
     let seenFile = FileManager.default.temporaryDirectory.appendingPathComponent("seen-\(UUID().uuidString).json")
-    badgeStore.save(to: seenFile)
+    badgeStore.save(to: seenFile, now: now)
     let restored = JobsStore(jobsRoot: fixtures, desktopBase: fixtures)
     restored.restore(from: seenFile)
     restored.load(jobs: [], snapshot: DesktopSnapshot(tasks: [recurring], sessions: [earlier, live]), now: now)
