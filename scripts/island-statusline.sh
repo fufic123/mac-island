@@ -19,6 +19,10 @@ limits=$(printf '%s' "$input" | "$JQ" -c --argjson now "$(date +%s)" \
   'select(.rate_limits != null) | {updated_at: $now, rate_limits: .rate_limits}' 2>/dev/null)
 if [ -n "$limits" ]; then
   tmp=$(mktemp "$DIR/limits.XXXXXX" 2>/dev/null) && printf '%s\n' "$limits" > "$tmp" && mv -f "$tmp" "$DIR/limits.json"
+elif [ ! -f "$DIR/limits.json" ]; then
+  # Ran, but no limits passed (API key, Team/Enterprise, old Claude Code): an empty marker lets the
+  # island say so. Never overwrites real limits, which a new session lacks until its first reply.
+  printf '{"updated_at":%s,"rate_limits":{}}\n' "$(date +%s)" > "$DIR/limits.json" 2>/dev/null
 fi
 
 original="$DIR/statusline-original.json"

@@ -121,7 +121,13 @@ func runJQChecks() {
           "status line: saves the plan limits with the installed jq when none is on PATH")
     try? fm.removeItem(atPath: dir + "/limits.json")
     _ = run("scripts/island-statusline.sh", input: #"{"session_id":"s1"}"#)
-    check(!fm.fileExists(atPath: dir + "/limits.json"), "status line: no rate_limits in the input writes no limits file")
+    let marker = UsageLimits.load(from: URL(fileURLWithPath: dir + "/limits.json"))
+    check(marker != nil && marker?.fiveHour == nil && marker?.sevenDay == nil,
+          "status line: no rate_limits in the input writes an empty marker, not limits")
+    _ = run("scripts/island-statusline.sh", input: sample)
+    _ = run("scripts/island-statusline.sh", input: #"{"session_id":"s2"}"#)
+    check(UsageLimits.load(from: URL(fileURLWithPath: dir + "/limits.json"))?.fiveHour?.usedPercent == 37.5,
+          "status line: a session without rate_limits keeps the saved limits")
     try? #"{"type":"command","command":"printf 'mine:'; cat"}"#.write(toFile: dir + "/statusline-original.json", atomically: true, encoding: .utf8)
     let chained = run("scripts/island-statusline.sh", input: #"{"x":1}"#)
     check(chained.status == 0 && chained.out == #"mine:{"x":1}"#, "status line: the user's own status line still runs and shows")

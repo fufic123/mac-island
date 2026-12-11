@@ -52,7 +52,7 @@ func runPanelChecks() {
         // Limits on but none reported yet: a short hint instead of nothing, so the setting doesn't look broken.
         let waiting = PanelFooter.make(limits: nil, todayCost: nil, showLimits: true, showCost: true, now: now)
         check(!waiting.isEmpty && waiting.limits.isEmpty && waiting.today == nil
-              && waiting.limitsHint == "Plan limits appear after Claude Code's next reply",
+              && waiting.limitsHint == PanelFooter.noLimitsYet,
               "with limits on and none reported yet the footer says when they will show")
         check(full.limitsHint == nil && passed.limitsHint == nil
               && PanelFooter.make(limits: nil, todayCost: nil, showLimits: false, showCost: false, now: now).limitsHint == nil,

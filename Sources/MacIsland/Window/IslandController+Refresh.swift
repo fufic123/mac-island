@@ -128,9 +128,15 @@ extension IslandController {
                                chats: prefs.trackChats)
         }
         if sources.contains(.limits) {
-            let model = model, gate = store.gate
+            let model = model, gate = store.gate, active = !store.listed.isEmpty || model.limits == nil
             Task.detached(priority: .utility) {
-                let limits = UsageLimits.load()
+                var limits = UsageLimits.load()
+                // No status line report (Claude Desktop never runs it) or one 10+ minutes old:
+                // ask Anthropic directly, while a session runs (or nothing was ever shown).
+                if limits.map({ ($0.fiveHour == nil && $0.sevenDay == nil) || Date.now.timeIntervalSince($0.updatedAt) > 600 }) ?? true,
+                   let fetched = await OAuthUsage.shared.limits(allowFetch: active) {
+                    limits = fetched
+                }
                 await MainActor.run { gate.run { if limits != model.limits { model.limits = limits } } }
             }
         }

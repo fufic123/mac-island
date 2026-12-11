@@ -40,6 +40,8 @@ public struct UsageLimits: Equatable, Sendable {
         let updated = (root["updated_at"] as? NSNumber)?.doubleValue ?? 0
         let result = UsageLimits(fiveHour: window("five_hour"), sevenDay: window("seven_day"),
                                  updatedAt: Date(timeIntervalSince1970: updated))
+        // `{}`: the status line ran but Claude Code passed no limits (API key, old version).
+        if limits.isEmpty { return result }
         return result.fiveHour == nil && result.sevenDay == nil ? nil : result
     }
 

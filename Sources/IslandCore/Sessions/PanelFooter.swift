@@ -31,7 +31,9 @@ public struct PanelFooter: Equatable, Sendable {
     /// doesn't look broken. Claude Code hands them to the island's status line with each reply.
     public var limitsHint: String?
 
-    public static let noLimitsYet = "Plan limits appear after Claude Code's next reply"
+    public static let noLimitsYet = "Limits unavailable: sign in to Claude Code"
+    /// The status line ran, but Claude Code passed it no limits.
+    public static let noLimitsReported = "No plan limits from Claude Code: needs a Claude subscription login and a recent version"
 
     /// Nothing to show: limits turned off and no cost. The footer is then left out entirely, on
     /// every page alike: no placeholder, no divider.
@@ -57,7 +59,7 @@ public struct PanelFooter: Equatable, Sendable {
             }
             footer.limits = [limit("5-hour limit", limits.fiveHour), limit("Weekly limit", limits.sevenDay)].compactMap { $0 }
         }
-        if showLimits, footer.limits.isEmpty { footer.limitsHint = noLimitsYet }
+        if showLimits, footer.limits.isEmpty { footer.limitsHint = limits == nil ? noLimitsYet : noLimitsReported }
         if showCost, let cost = todayCost, cost > 0 { footer.today = Self.cost(cost) }
         return footer
     }

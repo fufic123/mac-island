@@ -33,7 +33,7 @@ func run() {
         check(limits?.fiveHour?.usedPercent == 42.5 && limits?.sevenDay?.usedPercent == 100, "plan limits are read and capped at 100%")
         let later = limits?.current(at: Date(timeIntervalSince1970: 3000))
         check(later?.fiveHour?.usedPercent == 0 && later?.sevenDay?.usedPercent == 100, "a limit past its reset time starts over at 0%")
-        check(UsageLimits.decode(Data(#"{"updated_at":1,"rate_limits":{}}"#.utf8)) == nil, "no windows means no limits")
+        check(UsageLimits.decode(Data(#"{"updated_at":1,"rate_limits":{}}"#.utf8)).map { $0.fiveHour == nil && $0.sevenDay == nil } == true, "empty rate_limits is the no-limits-reported marker")
     }
     do {
         // A subagent launched before the app saw its Task call is found by its metadata.
