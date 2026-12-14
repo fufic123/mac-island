@@ -1,28 +1,42 @@
 import Foundation
 
 /// Tokens and API-price cost per day over the last `keepDays` days, from every transcript under
-/// ~/.claude/projects (subagents included). Past days are kept in UserDefaults once counted, so
-/// each later call reads only transcripts written since the last day it finished; today is
-/// always read again. Files are streamed in chunks, never loaded whole.
+/// ~/.claude/projects (subagents included). What each transcript contributed is kept in
+/// UserDefaults with how far it was read, so each later call reads only the bytes appended since.
+/// Files are streamed in chunks, never loaded whole.
 public final class UsageHistory: @unchecked Sendable {
     public struct Day: Codable, Equatable, Sendable {
         public var tokens: Int = 0
         public var cost: Double = 0
     }
 
+    /// What one transcript has contributed so far. The file is read up to `offset` (a whole-line
+    /// boundary); when it grows only the bytes after it are read.
+    private struct FileEntry: Codable {
+        var size: UInt64
+        var mtime: Int64
+        var offset: UInt64
+        /// "yyyy-MM-dd" → usage from this file.
+        var days: [String: Day]
+        /// The last response keys read, so a response split across a read boundary counts once.
+        var tailKeys: [String]
+    }
+
     private struct Stored: Codable {
-        /// "yyyy-MM-dd" → usage, at most `keepDays` entries.
-        var days: [String: Day] = [:]
-        /// The last day counted to its end.
-        var completeThrough: String?
+        var files: [String: FileEntry] = [:]
     }
 
     public static let keepDays = 30
-    private static let defaultsKey = "usageHistory"
+    private static let defaultsKey = "usageHistoryFiles"
+    private static let chunk = 1 << 20
+    private static let maxWorkers = 2
 
     private let root: URL
     private let defaults: UserDefaults
     private let lock = NSLock()
+    /// Bytes read from transcripts and files opened by the last `days` call, for checks.
+    public private(set) var bytesRead: UInt64 = 0
+    public private(set) var filesRead = 0
 
     public init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects"),
                 defaults: UserDefaults = .standard) {
@@ -31,75 +45,108 @@ public final class UsageHistory: @unchecked Sendable {
     }
 
     /// Days newest first, today included; days without usage are left out. Slow the first time
-    /// (reads up to `keepDays` of transcripts): call it off the main thread.
+    /// (reads up to `keepDays` of transcripts): call it off the main thread. Runs at background
+    /// priority on at most two threads, and saves each file's result as it finishes, so an
+    /// interrupted run resumes; later runs read only files that changed, and only their new bytes.
     public func days(now: Date = .now) -> [(day: String, usage: Day)] {
         lock.lock()
         defer { lock.unlock() }
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         let oldest = cal.date(byAdding: .day, value: -(Self.keepDays - 1), to: today)!
-        var stored = (defaults.data(forKey: Self.defaultsKey))
+        let oldestKey = dayFormatter.string(from: oldest)
+        let stored = defaults.data(forKey: Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode(Stored.self, from: $0) } ?? Stored()
-
-        // Count again from the day after the last one finished (or from the oldest kept).
-        var from = oldest
-        if let done = stored.completeThrough.flatMap(dayFormatter.date(from:)),
-           let next = cal.date(byAdding: .day, value: 1, to: done) {
-            from = max(oldest, next)
-        }
-        let fromKey = dayFormatter.string(from: from)
-        // A day earlier in UTC than the local `from` day can still be inside it: one day of margin.
+        // A day earlier in UTC than the local `oldest` day can still be inside it: one day of margin.
         let utcDay = ISO8601DateFormatter()
         utcDay.formatOptions = [.withFullDate]
-        let notBefore = utcDay.string(from: cal.date(byAdding: .day, value: -1, to: from) ?? from)
-        let paths = transcripts(modifiedSince: from)
-        // Files are independent (a response never spans two), so they are read in parallel.
-        final class Results: @unchecked Sendable {
+        let notBefore = utcDay.string(from: cal.date(byAdding: .day, value: -1, to: oldest) ?? oldest)
+
+        final class Shared: @unchecked Sendable {
             let lock = NSLock()
-            var days: [String: Day] = [:]
-            func add(_ part: [String: Day]) {
-                lock.lock()
-                defer { lock.unlock() }
-                days.merge(part) { Day(tokens: $0.tokens + $1.tokens, cost: $0.cost + $1.cost) }
-            }
+            var files: [String: FileEntry]
+            var index = 0
+            var bytes: UInt64 = 0
+            var opened = 0
+            var lastSave = Date()
+            init(_ files: [String: FileEntry]) { self.files = files }
         }
-        let results = Results()
-        let workers = max(1, min(paths.count, ProcessInfo.processInfo.activeProcessorCount - 1))
-        let next = NSLock()
-        nonisolated(unsafe) var index = 0
-        DispatchQueue.concurrentPerform(iterations: workers) { _ in
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let dayFmt = Self.makeDayFormatter()
-            while true {
-                next.lock()
-                let i = index
-                index += 1
-                next.unlock()
-                guard i < paths.count else { return }
-                var part: [String: Day] = [:]
-                var seen = Set<String>()
-                var offset: UInt64 = 0
-                while let read = TranscriptCost.readAppended(paths[i], from: offset), !read.data.isEmpty {
-                    offset = read.offset
-                    for entry in TranscriptCost.entries(in: read.data, notBefore: notBefore) {
-                        guard let date = entry.timestamp.flatMap(iso.date(from:)), date >= from,
-                              seen.insert(entry.key).inserted else { continue }
-                        let key = dayFmt.string(from: date)
-                        part[key, default: Day()].tokens += entry.tokens
-                        part[key, default: Day()].cost += entry.cost
+        let paths = transcripts(modifiedSince: oldest)
+        let pathSet = Set(paths)
+        let shared = Shared(stored.files.filter { pathSet.contains($0.key) })
+        let defaults = self.defaults
+        func save(_ files: [String: FileEntry]) {
+            if let data = try? JSONEncoder().encode(Stored(files: files)) { defaults.set(data, forKey: Self.defaultsKey) }
+        }
+
+        let group = DispatchGroup()
+        let queue = DispatchQueue.global(qos: .background)
+        for _ in 0..<min(Self.maxWorkers, max(1, paths.count)) {
+            queue.async(group: group) {
+                let iso = ISO8601DateFormatter()
+                iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                let dayFmt = Self.makeDayFormatter()
+                while true {
+                    shared.lock.lock()
+                    let i = shared.index
+                    shared.index += 1
+                    let known = i < paths.count ? shared.files[paths[i]] : nil
+                    shared.lock.unlock()
+                    guard i < paths.count else { return }
+                    let path = paths[i]
+                    guard let stamp = FileStamp.of(path) else { continue }
+                    if let known, known.size == stamp.size, known.mtime == stamp.mtime { continue }
+                    var entry = known ?? FileEntry(size: 0, mtime: 0, offset: 0, days: [:], tailKeys: [])
+                    if stamp.size < entry.offset { entry = FileEntry(size: 0, mtime: 0, offset: 0, days: [:], tailKeys: []) }
+                    var seen = Set(entry.tailKeys)
+                    var recent = entry.tailKeys
+                    var read: UInt64 = 0
+                    while true {
+                        let more: Bool = autoreleasepool {
+                            guard let part = TranscriptCost.readAppended(path, from: entry.offset, limit: Self.chunk),
+                                  !part.data.isEmpty, !part.rewritten else { return false }
+                            read += UInt64(part.data.count)
+                            entry.offset = part.offset
+                            for e in TranscriptCost.entries(in: part.data, notBefore: notBefore) {
+                                guard let date = e.timestamp.flatMap(iso.date(from:)), date >= oldest,
+                                      seen.insert(e.key).inserted else { continue }
+                                let key = dayFmt.string(from: date)
+                                entry.days[key, default: Day()].tokens += e.tokens
+                                entry.days[key, default: Day()].cost += e.cost
+                                recent.append(e.key)
+                            }
+                            return true
+                        }
+                        if !more { break }
                     }
+                    entry.tailKeys = Array(recent.suffix(64))
+                    entry.size = stamp.size
+                    entry.mtime = stamp.mtime
+                    shared.lock.lock()
+                    shared.files[path] = entry
+                    shared.bytes += read
+                    shared.opened += 1
+                    if Date().timeIntervalSince(shared.lastSave) > 2 {
+                        shared.lastSave = Date()
+                        save(shared.files)
+                    }
+                    shared.lock.unlock()
                 }
-                results.add(part)
             }
         }
-        let fresh = results.days
-        stored.days = stored.days.filter { $0.key < fromKey }.merging(fresh) { $1 }
-        let oldestKey = dayFormatter.string(from: oldest)
-        stored.days = stored.days.filter { $0.key >= oldestKey }
-        stored.completeThrough = cal.date(byAdding: .day, value: -1, to: today).map(dayFormatter.string(from:))
-        if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.defaultsKey) }
-        return stored.days.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
+        group.wait()
+        bytesRead = shared.bytes
+        filesRead = shared.opened
+        save(shared.files)
+
+        var total: [String: Day] = [:]
+        for entry in shared.files.values {
+            for (key, day) in entry.days where key >= oldestKey {
+                total[key, default: Day()].tokens += day.tokens
+                total[key, default: Day()].cost += day.cost
+            }
+        }
+        return total.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
     }
 
     /// `<project>/<session>.jsonl` and `<project>/<session>/subagents/*.jsonl` modified since `start`.

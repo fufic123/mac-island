@@ -85,6 +85,32 @@ func runPerfChecks() {
         UserDefaults().removePersistentDomain(forName: suite)
         check(days.count == 1 && days[0].usage.tokens == 60, "usage history counts each response once per file and skips old lines")
     }
+    // Usage loading resumes: unchanged files aren't opened, grown files read only their tail.
+    do {
+        let root = tempDir("usage-resume")
+        let project = root.appendingPathComponent("-tmp-p")
+        try! FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let a = project.appendingPathComponent("a.jsonl"), b = project.appendingPathComponent("b.jsonl")
+        try! (usageLine("a1", tokens: 10) + "\n" + usageLine("a1", tokens: 10) + "\n").write(to: a, atomically: false, encoding: .utf8)
+        try! (usageLine("b1", tokens: 100) + "\n").write(to: b, atomically: false, encoding: .utf8)
+        let suite = "usage-resume-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let first = UsageHistory(root: root, defaults: defaults)
+        check(first.days().first?.usage.tokens == 220 && first.filesRead == 2, "usage load reads every file the first time")
+        let again = UsageHistory(root: root, defaults: defaults)
+        check(again.days().first?.usage.tokens == 220 && again.filesRead == 0 && again.bytesRead == 0,
+              "a later load opens no unchanged file")
+        // The last response is split across the read boundary (same id again) and a new one follows.
+        append(usageLine("a1", tokens: 10) + "\n" + usageLine("a2", tokens: 5) + "\n", to: a)
+        let grown = UsageHistory(root: root, defaults: defaults)
+        let total = grown.days().first?.usage.tokens
+        let tail = UInt64((usageLine("a1", tokens: 10) + "\n" + usageLine("a2", tokens: 5) + "\n").utf8.count)
+        check(total == 230 && grown.filesRead == 1 && grown.bytesRead == tail, "a grown file reads only its new tail, without double counting")
+        // A shrunk file is read again from its start.
+        try! (usageLine("a9", tokens: 1) + "\n").write(to: a, atomically: false, encoding: .utf8)
+        check(UsageHistory(root: root, defaults: defaults).days().first?.usage.tokens == 202, "a rewritten file is read from its start")
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
     // The day's total, updated from the changed files only, matches a full walk.
     do {
         let root = tempDir("daily")
