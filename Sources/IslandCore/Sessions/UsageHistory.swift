@@ -48,21 +48,52 @@ public final class UsageHistory: @unchecked Sendable {
             from = max(oldest, next)
         }
         let fromKey = dayFormatter.string(from: from)
-        var fresh: [String: Day] = [:]
-        for path in transcripts(modifiedSince: from) {
-            var seen = Set<String>()
-            var offset: UInt64 = 0
-            while let read = TranscriptCost.readAppended(path, from: offset), !read.data.isEmpty {
-                offset = read.offset
-                for entry in TranscriptCost.entries(in: read.data) {
-                    guard let date = entry.timestamp.flatMap(isoFormatter.date(from:)), date >= from,
-                          seen.insert(entry.key).inserted else { continue }
-                    let key = dayFormatter.string(from: date)
-                    fresh[key, default: Day()].tokens += entry.tokens
-                    fresh[key, default: Day()].cost += entry.cost
-                }
+        // A day earlier in UTC than the local `from` day can still be inside it: one day of margin.
+        let utcDay = ISO8601DateFormatter()
+        utcDay.formatOptions = [.withFullDate]
+        let notBefore = utcDay.string(from: cal.date(byAdding: .day, value: -1, to: from) ?? from)
+        let paths = transcripts(modifiedSince: from)
+        // Files are independent (a response never spans two), so they are read in parallel.
+        final class Results: @unchecked Sendable {
+            let lock = NSLock()
+            var days: [String: Day] = [:]
+            func add(_ part: [String: Day]) {
+                lock.lock()
+                defer { lock.unlock() }
+                days.merge(part) { Day(tokens: $0.tokens + $1.tokens, cost: $0.cost + $1.cost) }
             }
         }
+        let results = Results()
+        let workers = max(1, min(paths.count, ProcessInfo.processInfo.activeProcessorCount - 1))
+        let next = NSLock()
+        nonisolated(unsafe) var index = 0
+        DispatchQueue.concurrentPerform(iterations: workers) { _ in
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let dayFmt = Self.makeDayFormatter()
+            while true {
+                next.lock()
+                let i = index
+                index += 1
+                next.unlock()
+                guard i < paths.count else { return }
+                var part: [String: Day] = [:]
+                var seen = Set<String>()
+                var offset: UInt64 = 0
+                while let read = TranscriptCost.readAppended(paths[i], from: offset), !read.data.isEmpty {
+                    offset = read.offset
+                    for entry in TranscriptCost.entries(in: read.data, notBefore: notBefore) {
+                        guard let date = entry.timestamp.flatMap(iso.date(from:)), date >= from,
+                              seen.insert(entry.key).inserted else { continue }
+                        let key = dayFmt.string(from: date)
+                        part[key, default: Day()].tokens += entry.tokens
+                        part[key, default: Day()].cost += entry.cost
+                    }
+                }
+                results.add(part)
+            }
+        }
+        let fresh = results.days
         stored.days = stored.days.filter { $0.key < fromKey }.merging(fresh) { $1 }
         let oldestKey = dayFormatter.string(from: oldest)
         stored.days = stored.days.filter { $0.key >= oldestKey }
@@ -95,20 +126,16 @@ public final class UsageHistory: @unchecked Sendable {
     }
 
     // Used only under `lock`.
-    private let isoFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
+    private let dayFormatter = UsageHistory.makeDayFormatter()
 
-    private let dayFormatter: DateFormatter = {
+    private static func makeDayFormatter() -> DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.calendar = Calendar(identifier: .gregorian)
         f.timeZone = .current
         f.dateFormat = "yyyy-MM-dd"
         return f
-    }()
+    }
 
     /// "950", "12.3K", "1.2M", "3.40B".
     public static func tokens(_ n: Int) -> String {

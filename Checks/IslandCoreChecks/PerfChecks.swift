@@ -71,6 +71,20 @@ func runPerfChecks() {
         check(cost > 0 && abs(cost - TranscriptCost().cost(transcriptPath: small.path)) < 1e-12,
               "a transcript over 4 MB is read in parts with every response counted once")
     }
+    // The usage tab counts a response once per file, skips old lines and days, and ends.
+    do {
+        let root = tempDir("usage-days")
+        let project = root.appendingPathComponent("-tmp-p")
+        try! FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let old = ISO8601DateFormatter.string(from: .now.addingTimeInterval(-40 * 86400), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
+        let lines = [usageLine("u1", tokens: 10), usageLine("u1", tokens: 10), usageLine("u2", tokens: 5, at: old),
+                     #"{"type":"user","message":"no usage here"}"#].joined(separator: "\n") + "\n"
+        for i in 0..<3 { try! lines.write(to: project.appendingPathComponent("s\(i).jsonl"), atomically: false, encoding: .utf8) }
+        let suite = "usage-check-\(UUID().uuidString)"
+        let days = UsageHistory(root: root, defaults: UserDefaults(suiteName: suite)!).days()
+        UserDefaults().removePersistentDomain(forName: suite)
+        check(days.count == 1 && days[0].usage.tokens == 60, "usage history counts each response once per file and skips old lines")
+    }
     // The day's total, updated from the changed files only, matches a full walk.
     do {
         let root = tempDir("daily")

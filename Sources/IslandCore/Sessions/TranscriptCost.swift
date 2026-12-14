@@ -96,12 +96,20 @@ public final class TranscriptCost: @unchecked Sendable {
 
     /// Priced API responses in whole JSONL lines. One response is split into several lines (one
     /// per content block) that repeat the same usage, so callers dedupe by `key`.
-    static func entries(in data: Data) -> [Entry] {
+    /// `notBefore` ("yyyy-MM-dd", UTC) skips older lines by their timestamp text, without parsing.
+    static func entries(in data: Data, notBefore: String? = nil) -> [Entry] {
         let marker = Data(#""type":"assistant""#.utf8)
+        let usageMarker = Data(#""usage""#.utf8)
+        let stampMarker = Data(#""timestamp":""#.utf8)
         var result: [Entry] = []
         for line in data.split(separator: UInt8(ascii: "\n")) {
-            // Cheap filter before JSON parsing: only assistant lines carry usage.
-            guard line.range(of: marker) != nil,
+            // Cheap filters before JSON parsing: only assistant lines carry usage.
+            guard line.range(of: marker) != nil, line.range(of: usageMarker) != nil else { continue }
+            if let notBefore, let at = line.range(of: stampMarker) {
+                let day = line[at.upperBound...].prefix(10)
+                if day.count == 10, String(decoding: day, as: UTF8.self) < notBefore { continue }
+            }
+            guard
                   let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   obj["type"] as? String == "assistant",
                   let message = obj["message"] as? [String: Any],
