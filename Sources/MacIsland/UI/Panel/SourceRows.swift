@@ -164,7 +164,7 @@ struct JobRow: View {
         ) {
             JobGlyph(state: job.state)
         } kids: {
-            let running = job.sessionId.flatMap { model.store.sessions[$0] }?.subagents.filter { $0.state == .running } ?? []
+            let running = actions.subagentsOf(job)
             if job.needsYou && (job.needs != nil || job.suggestedReply != nil) || !running.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     if job.needsYou, let needs = job.needs {

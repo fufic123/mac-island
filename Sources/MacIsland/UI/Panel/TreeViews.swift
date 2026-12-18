@@ -142,6 +142,8 @@ struct TreeActions {
     var openURL: (URL) -> Void = { _ in }
     var sendReply: (BackgroundJob) -> Void = { _ in }
     var canSendReply: (BackgroundJob) -> Bool = { _ in false }
+    /// The running subagents of the job's own session.
+    var subagentsOf: (BackgroundJob) -> [Subagent] = { _ in [] }
 
     @MainActor
     init(model: IslandModel) {
@@ -160,6 +162,9 @@ struct TreeActions {
             model.sendSuggestedReply(job)
         }
         canSendReply = { model.replyChannel(for: $0) != nil }
+        subagentsOf = { job in
+            job.sessionId.flatMap { model.store.sessions[$0] }?.subagents.filter { $0.state == .running } ?? []
+        }
     }
 
     init() {}
@@ -284,6 +289,10 @@ struct JobNode: View {
             .buttonStyle(.plain)
             .pointingHand()
             JobDetails(job: job, actions: actions)
+            let running = actions.subagentsOf(job)
+            if !running.isEmpty {
+                TreeKids(subagents: running, jobs: [], now: now, actions: actions, nested: true)
+            }
         }
     }
 }
