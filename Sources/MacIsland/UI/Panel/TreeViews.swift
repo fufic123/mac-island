@@ -292,6 +292,8 @@ struct JobNode: View {
 struct JobDetails: View {
     let job: BackgroundJob
     let actions: TreeActions
+    /// Per job: all its PRs out, or just the first few and "+N more".
+    @State private var showsAllPRs = false
 
     var body: some View {
         if job.needsYou || !job.prs.isEmpty {
@@ -310,7 +312,8 @@ struct JobDetails: View {
                             .padding(.vertical, 4)
                     }
                 }
-                ForEach(job.prs) { pr in
+                let prs = LinkedPR.visible(job.prs, expanded: showsAllPRs)
+                ForEach(prs.shown) { pr in
                     Button { if let url = pr.url { actions.openURL(url) } } label: {
                         TreeLine(kind: "PR") {
                             Image(systemName: "arrow.triangle.pull")
@@ -324,6 +327,17 @@ struct JobDetails: View {
                     .buttonStyle(.plain)
                     .pointingHand(pr.url != nil)
                     .help(pr.href)
+                }
+                if prs.hidden > 0 || showsAllPRs && LinkedPR.deduped(job.prs).count > LinkedPR.collapsedLimit {
+                    Button { showsAllPRs.toggle() } label: {
+                        Text(showsAllPRs ? "Show less" : "+\(prs.hidden) more")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Crystal.tertiary)
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHand()
                 }
             }
             .modifier(TreeIndent(nested: true))

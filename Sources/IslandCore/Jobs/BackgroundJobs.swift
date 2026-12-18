@@ -19,6 +19,22 @@ public struct LinkedPR: Identifiable, Sendable, Equatable {
         return id.allSatisfy(\.isNumber) ? "#\(id)" : id
     }
 
+    /// How many PRs show under a job before "+N more".
+    public static let collapsedLimit = 3
+
+    /// The same PR (number and repo, i.e. its label) listed once, in first-seen order.
+    public static func deduped(_ prs: [LinkedPR]) -> [LinkedPR] {
+        var seen = Set<String>()
+        return prs.filter { seen.insert($0.label).inserted }
+    }
+
+    /// What shows now: all when expanded, else the first `collapsedLimit`; with how many are hidden.
+    public static func visible(_ prs: [LinkedPR], expanded: Bool, limit: Int = collapsedLimit) -> (shown: [LinkedPR], hidden: Int) {
+        let unique = deduped(prs)
+        if expanded || unique.count <= limit { return (unique, 0) }
+        return (Array(unique.prefix(limit)), unique.count - limit)
+    }
+
     /// Only web links open, since the file is written by an agent.
     public var url: URL? {
         guard let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
@@ -153,11 +169,11 @@ public enum BackgroundJobs {
         job.updatedAt = DesktopDate.parse(json["updatedAt"])
         job.sessionId = text(json["sessionId"])
         job.resumeSessionId = text(json["resumeSessionId"])
-        job.prs = (json["children"] as? [Any] ?? []).compactMap { entry in
+        job.prs = LinkedPR.deduped((json["children"] as? [Any] ?? []).compactMap { entry in
             guard let child = entry as? [String: Any], (child["kind"] as? String)?.lowercased() == "pr",
                   let href = child["href"] as? String else { return nil }
             return LinkedPR(id: text(child["id"]) ?? href, href: href)
-        }
+        })
         return job
     }
 
