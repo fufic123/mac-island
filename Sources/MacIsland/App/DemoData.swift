@@ -112,7 +112,6 @@ enum DemoData {
         notes.resumeSessionId = "web"
         notes.createdAt = ms(1400)
         notes.updatedAt = ms(362)
-        notes.prs = [LinkedPR(id: "142", href: "https://github.com/acme/web/pull/142")]
         var bump = BackgroundJob(id: "b2c3d4e5")
         bump.name = "bump-swift-tools"
         bump.detail = "updating Package.swift"
@@ -120,7 +119,6 @@ enum DemoData {
         bump.resumeSessionId = "web"
         bump.createdAt = ms(231)
         bump.updatedAt = ms(5)
-        bump.prs = [LinkedPR(id: "143", href: "https://github.com/acme/web/pull/143")]
         var cache = BackgroundJob(id: "c3d4e5f6")
         cache.name = "migrate-ci-cache"
         cache.state = .done
@@ -128,7 +126,6 @@ enum DemoData {
         cache.resumeSessionId = "api"
         cache.createdAt = ms(1900)
         cache.updatedAt = ms(1380)
-        cache.prs = [LinkedPR(id: "57", href: "https://github.com/acme/api/pull/57")]
 
         func session(_ id: String, _ source: DesktopSource, _ title: String, created: TimeInterval, activity: TimeInterval,
                      edge: TimeInterval, turns: Int, needs: Bool = false, task: String? = nil) -> DesktopSession {

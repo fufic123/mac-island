@@ -139,7 +139,7 @@ struct ScheduledRunRow: View {
 }
 
 /// A background job as a row of its own (Jobs page, or "No parent"), with its needs, suggested
-/// reply and PRs under it.
+/// reply and its subagents under it.
 struct JobRow: View {
     let model: IslandModel
     let job: BackgroundJob
@@ -164,7 +164,8 @@ struct JobRow: View {
         ) {
             JobGlyph(state: job.state)
         } kids: {
-            if job.needsYou && (job.needs != nil || job.suggestedReply != nil) || !job.prs.isEmpty {
+            let running = job.sessionId.flatMap { model.store.sessions[$0] }?.subagents.filter { $0.state == .running } ?? []
+            if job.needsYou && (job.needs != nil || job.suggestedReply != nil) || !running.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     if job.needsYou, let needs = job.needs {
                         Text(needs)
@@ -178,22 +179,15 @@ struct JobRow: View {
                         JobReply(job: job, reply: reply, actions: actions)
                             .padding(.vertical, 4)
                     }
-                    JobDetails(job: BackgroundJob.prsOnly(job), actions: actions)
+                    if !running.isEmpty {
+                        TreeKids(subagents: running, jobs: [], now: now, actions: actions, nested: true)
+                    }
                 }
                 .padding(.leading, 12 + 18 + 14)
                 .padding(.trailing, 12)
                 .padding(.bottom, 8)
             }
         }
-    }
-}
-
-extension BackgroundJob {
-    /// The job with only its PRs left, for rows that show its needs in their own line.
-    static func prsOnly(_ job: BackgroundJob) -> BackgroundJob {
-        var copy = job
-        copy.state = job.state == .blocked ? .working : job.state
-        return copy
     }
 }
 

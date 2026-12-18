@@ -12,17 +12,6 @@ func runJobLinkChecks() {
     let now = try! Date("2026-12-03T12:19:00Z", strategy: .iso8601)
     func url(_ s: String) -> URL { URL(string: s)! }
 
-    // MARK: Linked PRs
-    let manyPRs = (1...20).map { LinkedPR(id: "\($0)", href: "https://github.com/hostinger/chatbot-widget/pull/\($0)") }
-        + [LinkedPR(id: "1", href: "https://github.com/hostinger/chatbot-widget/pull/1")]
-    check(LinkedPR.deduped(manyPRs).count == 20, "the same PR (number and repo) is listed once")
-    let collapsed = LinkedPR.visible(manyPRs, expanded: false)
-    check(collapsed.shown.count == 3 && collapsed.hidden == 17 && collapsed.shown.first?.id == "1",
-          "a job's PRs show the first three and count the rest")
-    check(LinkedPR.visible(manyPRs, expanded: true).shown.count == 20 && LinkedPR.visible(manyPRs, expanded: true).hidden == 0,
-          "expanded, every PR shows")
-    check(LinkedPR.visible(Array(manyPRs.prefix(3)), expanded: false).hidden == 0, "three PRs need no fold")
-
     // MARK: Links per job kind
     var cloud = ScheduledTask(id: "trig_019mReUv9Snq4c7WV8D4tbFq", name: "Morning music reminder", source: .cowork)
     cloud.cron = CronSchedule("39 9 * * *")
@@ -209,5 +198,5 @@ func runJobLinkChecks() {
         try! Data(json.utf8).write(to: jobsRoot.appendingPathComponent("\(id)/state.json"))
     }
     let bg = BackgroundJobs.read(root: jobsRoot)
-    check(bg.map(\.id) == ["good"] && bg.first?.prs.count == 1, "a broken background job is skipped, the rest read")
+    check(bg.map(\.id) == ["good"], "a broken background job is skipped, the rest read")
 }

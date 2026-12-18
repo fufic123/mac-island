@@ -1,47 +1,5 @@
 import Foundation
 
-/// A pull request a job opened, from its `children` with kind "pr".
-public struct LinkedPR: Identifiable, Sendable, Equatable {
-    public let id: String
-    public let href: String
-
-    public init(id: String, href: String) {
-        self.id = id
-        self.href = href
-    }
-
-    /// "#142 mac-island" from a GitHub link; the id alone otherwise.
-    public var label: String {
-        let parts = (URL(string: href)?.pathComponents ?? []).filter { $0 != "/" }
-        if let i = parts.firstIndex(of: "pull"), i >= 2, i + 1 < parts.count {
-            return "#\(parts[i + 1]) \(parts[i - 1])"
-        }
-        return id.allSatisfy(\.isNumber) ? "#\(id)" : id
-    }
-
-    /// How many PRs show under a job before "+N more".
-    public static let collapsedLimit = 3
-
-    /// The same PR (number and repo, i.e. its label) listed once, in first-seen order.
-    public static func deduped(_ prs: [LinkedPR]) -> [LinkedPR] {
-        var seen = Set<String>()
-        return prs.filter { seen.insert($0.label).inserted }
-    }
-
-    /// What shows now: all when expanded, else the first `collapsedLimit`; with how many are hidden.
-    public static func visible(_ prs: [LinkedPR], expanded: Bool, limit: Int = collapsedLimit) -> (shown: [LinkedPR], hidden: Int) {
-        let unique = deduped(prs)
-        if expanded || unique.count <= limit { return (unique, 0) }
-        return (Array(unique.prefix(limit)), unique.count - limit)
-    }
-
-    /// Only web links open, since the file is written by an agent.
-    public var url: URL? {
-        guard let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        return url
-    }
-}
-
 /// A Claude Code background job (`claude --bg`): ~/.claude/jobs/<id>/state.json.
 public struct BackgroundJob: Identifiable, Sendable, Equatable {
     public enum State: String, Sendable { case working, blocked, done, stopped }
@@ -69,7 +27,6 @@ public struct BackgroundJob: Identifiable, Sendable, Equatable {
     public var sessionId: String?
     /// The conversation it was started from or resumes.
     public var resumeSessionId: String?
-    public var prs: [LinkedPR] = []
     /// Claude's last words in the timeline.
     public var lastText: String?
 
@@ -169,11 +126,6 @@ public enum BackgroundJobs {
         job.updatedAt = DesktopDate.parse(json["updatedAt"])
         job.sessionId = text(json["sessionId"])
         job.resumeSessionId = text(json["resumeSessionId"])
-        job.prs = LinkedPR.deduped((json["children"] as? [Any] ?? []).compactMap { entry in
-            guard let child = entry as? [String: Any], (child["kind"] as? String)?.lowercased() == "pr",
-                  let href = child["href"] as? String else { return nil }
-            return LinkedPR(id: text(child["id"]) ?? href, href: href)
-        })
         return job
     }
 

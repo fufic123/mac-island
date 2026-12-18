@@ -166,14 +166,14 @@ struct TreeActions {
 }
 
 /// What hangs under a row: running subagents (nested by who launched them), background jobs
-/// with what they need, and the PRs they opened. A thin line on the left joins them to the row.
+/// with what they need. A thin line on the left joins them to the row.
 struct TreeKids: View {
     let subagents: [Subagent]
     var workflows: [WorkflowRun] = []
     let jobs: [BackgroundJob]
     let now: Date
     let actions: TreeActions
-    /// Under a job's own row only the needs and PRs show.
+    /// Under a job's own row only the needs show.
     var nested = false
 
     var body: some View {
@@ -264,7 +264,7 @@ struct TreeLine<Icon: View>: View {
     }
 }
 
-/// A background job in the tree, with what it waits for, its suggested reply and its PRs.
+/// A background job in the tree, with what it waits for and its suggested reply.
 struct JobNode: View {
     let job: BackgroundJob
     let now: Date
@@ -288,15 +288,13 @@ struct JobNode: View {
     }
 }
 
-/// Under a job: what it needs and its suggested reply (blocked), then its PRs.
+/// Under a job: what it needs and its suggested reply (blocked).
 struct JobDetails: View {
     let job: BackgroundJob
     let actions: TreeActions
-    /// Per job: all its PRs out, or just the first few and "+N more".
-    @State private var showsAllPRs = false
 
     var body: some View {
-        if job.needsYou || !job.prs.isEmpty {
+        if job.needsYou {
             VStack(alignment: .leading, spacing: 0) {
                 if job.needsYou {
                     if let needs = job.needs {
@@ -311,33 +309,6 @@ struct JobDetails: View {
                         JobReply(job: job, reply: reply, actions: actions)
                             .padding(.vertical, 4)
                     }
-                }
-                let prs = LinkedPR.visible(job.prs, expanded: showsAllPRs)
-                ForEach(prs.shown) { pr in
-                    Button { if let url = pr.url { actions.openURL(url) } } label: {
-                        TreeLine(kind: "PR") {
-                            Image(systemName: "arrow.triangle.pull")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(Crystal.secondary)
-                        } text: {
-                            Text(pr.label).foregroundStyle(Crystal.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHand(pr.url != nil)
-                    .help(pr.href)
-                }
-                if prs.hidden > 0 || showsAllPRs && LinkedPR.deduped(job.prs).count > LinkedPR.collapsedLimit {
-                    Button { showsAllPRs.toggle() } label: {
-                        Text(showsAllPRs ? "Show less" : "+\(prs.hidden) more")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Crystal.tertiary)
-                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHand()
                 }
             }
             .modifier(TreeIndent(nested: true))
