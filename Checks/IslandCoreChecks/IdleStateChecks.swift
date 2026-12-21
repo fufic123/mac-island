@@ -412,6 +412,20 @@ func runIdleStateChecks() {
         check(sc.shown == .running, "[idle] the asking subagent's tool result: running again")
     }
 
+    do {
+        // A subagent's prompt denied in the terminal sends no tool result; its next tool call settles it.
+        let sc = Scenario("agent-permission-denied", at: t0)
+        sc.record("busy")
+        sc.prompt()
+        sc.launch("a", "Fix the build")
+        sc.launch("b", "Write the docs")
+        sc.hook("PermissionRequest", ["tool_name": "Bash", "agent_id": "a", "tool_input": ["command": "make"]])
+        check(sc.shown == .needsYou, "[idle] a subagent's permission prompt needs the user")
+        sc.tool("Read", agent: "a", ["file_path": "/tmp/x"])
+        check(sc.shown == .running && sc.s?.pendingPermission == nil,
+              "[idle] the asking subagent moves on after a denial: no stale lock")
+    }
+
     // MARK: Esc and errors
     do {
         let sc = Scenario("esc-tool", at: t0)
