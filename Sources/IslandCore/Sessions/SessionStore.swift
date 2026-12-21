@@ -192,7 +192,13 @@ public final class SessionStore {
                     s.subagents[i].summary = nil
                 }
             }
-            if p.hookEventName == "PostToolUse", s.permissionAgentId == agentId { clearPermission(&s) }
+            // Its next tool call (or the result of the one asked about) means the prompt was settled
+            // in the terminal, allowed or denied; a denial sends no PostToolUse, so a stale lock
+            // would otherwise stay until the whole session's turn ends.
+            if s.permissionAgentId == agentId {
+                clearPermission(&s)
+                if s.status == .needsPermission { s.status = .working }
+            }
             if s.status == .needsPermission, s.pendingPermission == nil { s.status = .working }
             sessions[p.sessionId] = s
             return
